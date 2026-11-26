@@ -13,6 +13,8 @@
     return sign+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+(c||'USD');
   };
   const pnlClass=n=>(Number(n)||0)>0?'pnl-pos':(Number(n)||0)<0?'pnl-neg':'';
+  const accountName=t=>typeof tradeAccountLabel==='function'?tradeAccountLabel(t,user):(t.accounts&&t.accounts.length?t.accounts.map(account=>account.name).join(', '):t.account||'');
+  const journalDate=t=>t.occurredAt??t.createdAt;
 
   /* ---- Today's numbers for the new cards ---- */
   const todayTotals={};
@@ -20,7 +22,7 @@
   const todayTotalEntries=Object.entries(todayTotals);
   const tradesLeft=Math.max(0,limits.maxTrades-todays.length);
   const lossesLeft=Math.max(0,limits.maxLosses-losses);
-  const recentTrades=[...trades].sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt)).slice(0,5);
+  const recentTrades=[...trades].sort((a,b)=>new Date(journalDate(b))-new Date(journalDate(a))).slice(0,5);
   const recentTradeDays=new Map();
   const recentTradeTotals=new Map();
   const addTradeTotal=(totals,t)=>{
@@ -28,7 +30,7 @@
     totals.set(currency,(totals.get(currency)||0)+(Number(t.pnl)||0));
   };
   recentTrades.forEach(t=>{
-    const date=dayKey(t.createdAt,user.timezone);
+    const date=dayKey(journalDate(t),user.timezone);
     if(!recentTradeDays.has(date))recentTradeDays.set(date,{trades:[],totals:new Map()});
     const day=recentTradeDays.get(date);
     day.trades.push(t);
@@ -65,7 +67,7 @@
     const start=weekStart.toISOString().slice(0,10);
     const end=weekEnd.toISOString().slice(0,10);
     const items=trades.filter(t=>{
-      const date=dayKey(t.createdAt,user.timezone);
+      const date=dayKey(journalDate(t),user.timezone);
       return date>=start&&date<=end&&date<=today;
     });
     const totals=new Map();
@@ -89,11 +91,16 @@
     <meta name="theme-color" content="#060608">
     <title>DISCIPLINE / My Rules. My Edge.</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1">
-    <link rel="stylesheet" href="/style.css?v=20261120-1">
-    <script src="/setup-library-ui.js?v=4" defer></script>
+    <link rel="stylesheet" href="/style.css?v=20261126-account-stats">
+    <link rel="stylesheet" href="/settings-ui.css?v=9">
+    <script src="/setup-library-ui.js?v=5" defer></script>
     <script src="/image-preview.js?v=1" defer></script>
-    <script src="/app.js?v=20261120-3" defer></script>
+    <script src="/video-preview.js?v=2" defer></script>
+    <script src="/account-selector.js?v=1" defer></script>
+    <script src="/app.js?v=20261126-journal-date" defer></script>
+    <script src="/atm.js?v=2" defer></script>
     <script src="/calendar-ui.js?v=2" defer></script>
+    <script src="/settings-ui.js?v=6" defer></script>
   </head>
   <body>
     <main class="app" data-default-tab="<%= preferences.defaultTab %>">
@@ -261,7 +268,7 @@
             </div>
             <div class="session-last-trade">
               <span class="visually-hidden">LAST RECORDED TRADE</span>
-              <% if(closedMarketRecap.latest){ const t=closedMarketRecap.latest; const date=dayKey(t.createdAt,user.timezone); %>
+              <% if(closedMarketRecap.latest){ const t=closedMarketRecap.latest; const date=dayKey(journalDate(t),user.timezone); %>
                 <a class="account-trade closed-market-last-trade" href="/?calendarDate=<%= encodeURIComponent(date) %>#calendar">
                   <span><%= t.instrument || 'Trade' %> <em class="<%= t.side==='BUY'?'pnl-pos':t.side==='SELL'?'pnl-neg':'' %>"><%= t.side || '' %></em><br><small><%= recentDayFormat.format(new Date(`${date}T00:00:00Z`)) %> · <%= t.tradeTime || timeKey(t.createdAt,user.timezone) %> · <%= t.outcome %></small></span>
                   <strong class="<%= pnlClass(t.pnl) %>"><%= fmtPnl(t.pnl,t.currency) %></strong>
@@ -564,22 +571,22 @@
             <span>04 / TRADING JOURNAL</span>
             <a href="/export" class="tag">EXPORT CSV</a>
           </div>
-          <p class="muted small">Add a trade record here. Choose a session if you’re logging later, or leave it on automatic detection. Browse, preview, and edit saved records in the calendar.</p>
+          <p class="muted small">Add a trade record here. Leave the date blank for today, or choose an earlier date. Browse, preview, and edit saved records in the calendar.</p>
           <form method="post" action="/trades" id="journalTradeForm" class="journal-form" enctype="multipart/form-data" data-image-upload data-max-videos="<%= maxTradeVideos %>" data-max-video-bytes="<%= maxVideoBytes %>" data-plan-follow-up data-outcome-pnl>
             <input type="hidden" name="_csrf" value="<%= csrf %>">
             <% if (!checklistCompleted) { %>
               <p class="notice warning">No completed checklist is recorded today. Did you follow your plan anyway? If not, explain why before saving.</p>
             <% } %>
-            <label>TRADING ACCOUNT<input name="account" maxlength="80" placeholder="e.g. Personal, FTMO 100K"></label>
-            <label>ACCOUNTS TRADED<input name="accountCount" type="number" min="1" max="100" step="1" value="5" required></label>
+            <%- include('account-form',{editing:false}) %>
+            <label>TRADING SESSION
+              <select name="session">
+                <% sessionChoices.forEach(choice => { %>
+                  <option value="<%= choice %>" <%= choice === 'auto' ? 'selected' : '' %>><%= choice === 'auto' ? 'Automatic · selected date/time, or save time' : choice %></option>
+                <% }) %>
+              </select>
+            </label>
             <div class="form-row">
-              <label>TRADING SESSION
-                <select name="session">
-                  <% sessionChoices.forEach(choice => { %>
-                    <option value="<%= choice %>" <%= choice === 'auto' ? 'selected' : '' %>><%= choice === 'auto' ? 'Automatic · based on save time' : choice %></option>
-                  <% }) %>
-                </select>
-              </label>
+              <label>TRADE DATE (OPTIONAL)<input type="date" name="tradeDate" max="<%= today %>"><small class="muted">Blank = today. Dates use <%= user.timezone %>.</small></label>
               <label>TRADE ENTRY TIME (<%= user.timezone %>)<input type="time" name="tradeTime" value="<%= timeKey(new Date(), user.timezone) %>" required></label>
             </div>
             <div class="form-row">
@@ -607,6 +614,15 @@
             <p class="micro outcome-pnl-warning" data-outcome-pnl-warning role="status" hidden></p>
             <label>CURRENCY CODE<input name="currency" maxlength="3" minlength="3" pattern="[A-Za-z]{3}" value="<%= preferences.defaultCurrency %>" required autocomplete="off" placeholder="USD"></label>
             <label>STRATEGY<input name="strategy" maxlength="120" placeholder="e.g. NY open breakout, pullback"></label>
+            <label>MNQ ATM PRESET (OPTIONAL)
+              <select name="atmPreset" data-atm-select>
+                <option value="">None</option>
+                <% (user.atmSettings ? user.atmSettings.presets : []).forEach(preset=>{ const risk=presetMetrics(preset).riskPerAccount; %>
+                  <option value="<%= preset._id %>" data-risk="<%= risk %>"><%= preset.name %> · $<%= risk.toFixed(2) %>/account</option>
+                <% }) %>
+              </select>
+            </label>
+            <p class="micro" data-atm-result role="status">ATM presets are for MNQ and require USD P&amp;L.</p>
             <label class="inline-check"><input type="checkbox" name="isAPlus"> MARK AS A+ SETUP</label>
             <label>EMOTION
               <select name="emotion">
@@ -620,7 +636,7 @@
             <label id="journalPlanDeviationField" data-plan-deviation <%= checklistCompleted ? 'hidden' : '' %>>WHY DIDN'T YOU FOLLOW YOUR PLAN?
               <textarea name="planDeviationReason" maxlength="500" rows="2" <%= checklistCompleted ? '' : 'required' %> placeholder="Briefly explain what happened."></textarea>
             </label>
-            <label>LESSON / NOTES<textarea name="notes" maxlength="3000" rows="3" placeholder="What happened? What did I learn?"></textarea></label>
+            <label>LESSON / NOTES<textarea name="notes" maxlength="3000" rows="8"><%= journalNotesTemplate %></textarea></label>
             <label>TRADINGVIEW SNAPSHOT LINK (OPTIONAL)
               <input type="url" name="tradingViewUrl" maxlength="2048" placeholder="https://www.tradingview.com/x/..." data-tradingview-input autocomplete="url">
             </label>
@@ -630,6 +646,7 @@
             <div class="upload-preview" data-upload-preview hidden></div>
             <label>SCREEN RECORDINGS (OPTIONAL · UP TO <%= maxTradeVideos %> · MP4 OR WEBM · MAX <%= maxVideoBytes/1e9 %> GB EACH)<input type="file" name="videos" accept="video/mp4,video/webm" multiple data-video-input></label>
             <div class="upload-preview video-upload-preview" data-video-upload-preview hidden></div>
+            <div class="video-upload-status" data-video-upload-status hidden><span role="status"></span> <span data-upload-percent aria-hidden="true"></span><progress max="100" aria-label="Video upload progress"></progress></div>
             <p class="notice danger upload-error" role="alert" hidden></p>
             <button type="submit" class="primary">SAVE TRADE</button>
           </form>
@@ -677,6 +694,7 @@
                     <span class="recent-trade-name">
                       <%= t.instrument || 'Trade' %><% if(t.side){ %><span class="recent-trade-side <%= t.side==='SELL'?'pnl-neg':'pnl-pos' %>"><%= t.side %></span><% } %>
                       <% if(t.isAPlus){ %><span class="recent-trade-side">A+</span><% } %>
+                      <% if(t.atm && t.atm.riskPerAccount>0 && (t.currency || 'USD')==='USD'){ %><span class="recent-trade-sub"><%= t.atm.name %> · <%= (t.pnl / ((t.accountCount || 1)*t.atm.riskPerAccount)).toFixed(2) %>R realized</span><% } %>
                       <% if(t.followedPlan===false){ %><span class="recent-trade-sub pnl-neg">Plan broken</span><% }else if(t.strategy){ %><span class="recent-trade-sub"><%= t.strategy %></span><% } %>
                     </span>
                     <span class="recent-trade-amount <%= pnlClass(t.pnl) %>"><%= fmtPnl(t.pnl,t.currency) %></span>
@@ -773,17 +791,17 @@
           <input type="hidden" name="_csrf" value="<%= csrf %>">
           <input type="hidden" name="returnTo" id="tradeReturnTo" value="calendar">
           <input type="hidden" name="returnDate" id="tradeReturnDate">
-          <label>TRADING ACCOUNT<input name="account" id="tradeAccount" maxlength="80"></label>
-          <label>ACCOUNTS TRADED<input name="accountCount" id="tradeAccountCount" type="number" min="1" max="100" step="1" value="1" required></label>
+          <%- include('account-form',{editing:true}) %>
+          <label>TRADING SESSION
+            <select name="session" id="tradeSession">
+              <option value="">Not recorded</option>
+              <% sessionChoices.filter(choice => choice !== 'auto').forEach(choice => { %>
+                <option value="<%= choice %>"><%= choice %></option>
+              <% }) %>
+            </select>
+          </label>
           <div class="form-row">
-            <label>TRADING SESSION
-              <select name="session" id="tradeSession">
-                <option value="">Not recorded</option>
-                <% sessionChoices.filter(choice => choice !== 'auto').forEach(choice => { %>
-                  <option value="<%= choice %>"><%= choice %></option>
-                <% }) %>
-              </select>
-            </label>
+            <label>TRADE DATE (OPTIONAL)<input type="date" name="tradeDate" id="tradeDate" max="<%= today %>"><small class="muted">Blank keeps the existing date. Dates use <%= user.timezone %>.</small></label>
             <label>TRADE ENTRY TIME (<%= user.timezone %>)<input type="time" name="tradeTime" id="tradeTime" required></label>
           </div>
           <div class="form-row">
@@ -810,6 +828,16 @@
           <p class="micro outcome-pnl-warning" data-outcome-pnl-warning role="status" hidden></p>
           <label>CURRENCY CODE<input name="currency" id="tradeCurrency" maxlength="3" minlength="3" pattern="[A-Za-z]{3}" required autocomplete="off"></label>
           <label>STRATEGY<input name="strategy" id="tradeStrategy" maxlength="120" placeholder="e.g. NY open breakout, pullback"></label>
+          <label>MNQ ATM PRESET
+            <select name="atmPreset" id="tradeAtmPreset" data-atm-select>
+              <option value="keep">Keep saved ATM risk</option>
+              <option value="">None</option>
+              <% (user.atmSettings ? user.atmSettings.presets : []).forEach(preset=>{ const risk=presetMetrics(preset).riskPerAccount; %>
+                <option value="<%= preset._id %>" data-risk="<%= risk %>"><%= preset.name %> · $<%= risk.toFixed(2) %>/account</option>
+              <% }) %>
+            </select>
+          </label>
+          <p class="micro" data-atm-result role="status">ATM presets are for MNQ and require USD P&amp;L.</p>
           <input type="hidden" name="aPlusPresent" value="1">
           <label class="inline-check"><input type="checkbox" name="isAPlus" id="tradeIsAPlus"> MARK AS A+ SETUP</label>
           <label>EMOTION
@@ -843,24 +871,24 @@
           <div id="tradeExistingVideo" class="trade-existing-videos" data-existing-videos></div>
           <label>ADD SCREEN RECORDINGS (OPTIONAL · UP TO <%= maxTradeVideos %> PER TRADE · MP4 OR WEBM · MAX <%= maxVideoBytes/1e9 %> GB EACH)<input type="file" name="videos" accept="video/mp4,video/webm" multiple data-video-input></label>
           <div class="upload-preview video-upload-preview" data-video-upload-preview hidden></div>
+          <div class="video-upload-status" data-video-upload-status hidden><span role="status"></span> <span data-upload-percent aria-hidden="true"></span><progress max="100" aria-label="Video upload progress"></progress></div>
           <p class="notice danger upload-error" role="alert" hidden></p>
           <button type="submit" class="primary full">SAVE CHANGES</button>
         </form>
       </dialog>
 
-      <script src="/video-preview.js?v=1" defer></script>
       <%- include('image-preview-dialog') %>
 
       <dialog id="strategyTradesDialog" class="rule-dialog strategy-trades-dialog" aria-labelledby="strategyTradesTitle">
         <div class="strategy-trades-head">
           <div class="rule-dialog-head">
             <div>
-              <div class="eyebrow">STRATEGY RECORDS</div>
+              <div class="eyebrow" id="recordsDialogEyebrow">STRATEGY RECORDS</div>
               <h2 id="strategyTradesTitle"></h2>
               <p id="strategyTradesPeriod" class="micro"></p>
             </div>
             <form method="dialog" class="dialog-close-form">
-              <button type="submit" class="rule-dialog-close ghost" aria-label="Close strategy records">✕</button>
+              <button type="submit" id="closeRecordsDialog" class="rule-dialog-close ghost" aria-label="Close strategy records">✕</button>
             </form>
           </div>
           <div id="strategyTradesSummary" class="strategy-trades-summary"></div>
@@ -873,7 +901,19 @@
             <select id="strategyTradesRange" aria-label="Strategy records period"></select>
           </div>
         </div>
-        <div id="strategyTradesList" class="strategy-trades-list" aria-live="polite"></div>
+        <div id="recordsDialogBody" class="strategy-trades-body">
+          <div id="accountRecordsTracking" class="account-tracking-host" hidden>
+            <details>
+              <summary>ACCOUNT HISTORY &amp; TRACKER</summary>
+              <% (user.tradingAccounts||[]).forEach(account=>{ %>
+                <div data-account-record-tracker="<%= account._id %>" hidden>
+                  <%- include('account-lifecycle',{account,editable:false}) %>
+                </div>
+              <% }) %>
+            </details>
+          </div>
+          <div id="strategyTradesList" class="strategy-trades-list" aria-live="polite"></div>
+        </div>
       </dialog>
 
       <section class="dashboard-tabpanel" id="calendar" role="tabpanel" aria-labelledby="tab-calendar" hidden>
@@ -1001,6 +1041,15 @@
               <article class="analysis-metric"><span>PLAN FOLLOWED</span><strong id="analysisPlanRate">—</strong></article>
               <article class="analysis-metric analysis-net"><span>NET P&amp;L · BY CURRENCY</span><div id="analysisNetPnl"></div></article>
             </div>
+              <section class="session-analysis" aria-labelledby="analysisSessionTitle">
+                <div class="analysis-chart-heading">
+                  <div>
+                    <h3 id="analysisSessionTitle">TRADES BY SESSION</h3>
+                    <p>Share of trades in the selected period and accounts</p>
+                  </div>
+                </div>
+                <div id="analysisSessionBreakdown" class="session-analysis-list" role="list" aria-label="Share of trades by session"></div>
+              </section>
               <section class="strategy-analysis" aria-labelledby="strategyAnalysisTitle">
               <div class="analysis-chart-heading">
                 <div>
@@ -1009,6 +1058,9 @@
                 </div>
               </div>
               <div id="strategyAnalysis" class="strategy-analysis-list"></div>
+            </section>
+              <section class="r-distribution-analysis" aria-label="Realized R:R distribution">
+              <div id="analysisRBreakdown" role="region" aria-label="Realized R distribution"></div>
             </section>
               <section class="streak-analysis" aria-label="Winning and losing streaks">
               <article class="streak-card streak-win">
@@ -1032,6 +1084,7 @@
                 </div>
               </div>
               <div id="performanceStats"></div>
+              <%- include('account-performance') %>
             </section>
             </div>
             <div id="analysisPaneCharts" class="analysis-pane" role="tabpanel" aria-labelledby="analysisTabCharts" data-pane="charts" hidden>
@@ -1067,10 +1120,13 @@
               <ul>
                 <li>Win rate = wins ÷ (wins + losses). Break-even trades are excluded, and a break-even resets a streak.</li>
                 <li>Plan followed excludes records where the plan status was not recorded.</li>
-                <li>The account filter groups trades by their saved account name, regardless of account count. Unassigned includes trades without a name. Recorded P&amp;L is never divided by account count.</li>
+                <li>Managed accounts are matched by stable ID; legacy groups are matched by saved name. Unassigned includes legacy trades without a name. A trade involving several selected accounts is counted only once.</li>
+                <li>Filtered P&amp;L is the combined result of trades involving the selected accounts, not individual account profit. Recorded P&amp;L is never divided by account count; per-account estimates assume an even split.</li>
                 <li>No-setup entries have no account name and are counted separately from trades, across all accounts and currencies.</li>
                 <li>Statistics and charts use one currency at a time. P&amp;L is never converted or combined.</li>
                 <li>Average win/loss and profit factor use signed P&amp;L. Monthly averages include recorded months only.</li>
+                <li>Average R (MNQ ATM) uses only trades with a saved ATM preset snapshot: combined P&amp;L ÷ (accounts traded × initial risk per account). It is only available in USD and is unaffected by later preset edits or deletions.</li>
+                <li>R:R Distribution buckets each ATM-preset trade's realized R into ≤0R, 0–1R, 1–2R, 2–3R, and 3R+ ranges for the selected period, independent of the currency selector above (ATM presets require USD).</li>
                 <li>Drawdown is realized cumulative P&amp;L from zero, not account equity. Percentage returns need balance history, so they are not calculated.</li>
                 <li>Commissions and volume are not collected.</li>
               </ul>
@@ -1081,126 +1137,15 @@
         </section>
       </section>
 
-      <section class="dashboard-tabpanel" id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
-        <% const pending=user.pendingSettings; const editable=pending || user; %>
-        <% if (!settingsReady) { %>
-          <p class="notice warning">Restart the app server to enable saving settings. Your existing data is unchanged.</p>
-        <% } %>
-        <section class="panel">
-          <div class="section-heading"><span>YOUR SETTINGS</span><span class="tag">PRIVATE TO YOUR ACCOUNT</span></div>
-          <p class="muted small">Manage your profile, discipline, journal and dashboard. Changes affect only your account. Existing trade currencies and dates are not rewritten.</p>
-          <% if (pending) { %>
-            <p class="notice warning">Pending discipline and timezone changes take effect at <%= new Intl.DateTimeFormat('en-GB',{timeZone:user.timezone,dateStyle:'medium',timeStyle:'short'}).format(pending.effectiveAt) %> (<%= user.timezone %>). Until then: <%= user.limits.maxTrades %> trades, <%= user.limits.maxLosses %> losses, <%= user.limits.cooldownMinutes %> minute cooldown. Saving the current active values cancels pending changes.</p>
-          <% } %>
-          <form method="post" action="/settings" class="journal-form settings-form">
-            <input type="hidden" name="_csrf" value="<%= csrf %>">
-            <fieldset <%= settingsReady?'':'disabled' %>>
-              <legend>PROFILE</legend>
-              <label>DISPLAY NAME<input name="name" value="<%= user.name %>" minlength="2" maxlength="80" autocomplete="name" required></label>
-              <p class="micro">Signed in as <%= user.email %>. Your login email is not changed here.</p>
-            </fieldset>
-            <fieldset <%= settingsReady?'':'disabled' %>>
-              <legend>PERSONAL MOTIVATION</legend>
-              <label>YOUR DASHBOARD MESSAGE
-                <textarea name="motivationalMessage" maxlength="500" rows="3" placeholder="Write a reminder that helps you stay focused and disciplined."><%= preferences.motivationalMessage %></textarea>
-              </label>
-              <label class="inline-check"><input type="checkbox" name="showMotivationalMessage" <%= preferences.showMotivationalMessage?'checked':'' %>> SHOW MOTIVATIONAL MESSAGE ON DASHBOARD</label>
-              <p class="micro">Only you can see this message. Hiding it keeps your text saved; clearing it restores the starter reminder.</p>
-            </fieldset>
-            <fieldset <%= settingsReady?'':'disabled' %>>
-              <legend>DISCIPLINE</legend>
-              <div class="settings-fields">
-                <label>MAX TRADES PER DAY<input type="number" name="maxTrades" value="<%= editable.limits.maxTrades %>" min="1" max="100" step="1" required></label>
-                <label>MAX LOSSES PER DAY<input type="number" name="maxLosses" value="<%= editable.limits.maxLosses %>" min="1" max="100" step="1" required></label>
-                <label>COOLDOWN AFTER A LOSS (MINUTES)<input type="number" name="cooldownMinutes" value="<%= editable.limits.cooldownMinutes %>" min="1" max="240" step="1" required></label>
-              </div>
-              <p class="micro">Discipline and timezone changes are scheduled for the next midnight in your current account timezone. Saving settings never clears today's emergency stop or an active cooldown. Zero / unlimited limits are not supported.</p>
-            </fieldset>
-            <fieldset <%= settingsReady?'':'disabled' %>>
-              <legend>REGIONAL &amp; JOURNAL</legend>
-              <div class="settings-fields">
-                <label>ACCOUNT TIMEZONE
-                  <select name="timezone" required>
-                    <% [...new Set([editable.timezone,...(settingsReady?settingsTimezones:Intl.supportedValuesOf('timeZone'))])].sort().forEach(zone=>{ %>
-                      <option value="<%= zone %>" <%= editable.timezone===zone?'selected':'' %>><%= zone %></option>
-                    <% }) %>
-                  </select>
-                </label>
-                <label>DEFAULT JOURNAL CURRENCY
-                  <select name="defaultCurrency" required>
-                    <% (settingsReady?settingsCurrencies:Intl.supportedValuesOf('currency')).forEach(currency=>{ %>
-                      <option value="<%= currency %>" <%= preferences.defaultCurrency===currency?'selected':'' %>><%= currency %></option>
-                    <% }) %>
-                  </select>
-                </label>
-              </div>
-              <p class="micro">The account timezone controls daily limits and calendar grouping. Forex schedules stay in Sofia time. Default currency is used for new records only; no currency conversion occurs.</p>
-            </fieldset>
-            <fieldset <%= settingsReady?'':'disabled' %>>
-              <legend>DASHBOARD</legend>
-              <label>DEFAULT TAB
-                <select name="defaultTab">
-                  <% [['trading','Trade'],['journal','Journal'],['setups','A+ Setups'],['calendar','Calendar'],['rules','Rules'],['settings','Settings']].forEach(([value,label])=>{ %>
-                    <option value="<%= value %>" <%= preferences.defaultTab===value?'selected':'' %>><%= label %></option>
-                  <% }) %>
-                </select>
-              </label>
-              <label class="inline-check"><input type="checkbox" name="showWorldClocks" <%= preferences.showWorldClocks?'checked':'' %>> SHOW WORLD CLOCKS</label>
-              <label class="inline-check"><input type="checkbox" name="showForexHours" <%= preferences.showForexHours?'checked':'' %>> SHOW FOREX HOURS &amp; TIMERS</label>
-              <label class="inline-check"><input type="checkbox" name="showNyReminder" <%= preferences.showNyReminder?'checked':'' %>> SHOW NEW YORK SESSION REMINDER</label>
-              <label class="inline-check"><input type="checkbox" name="showEconomicCalendar" <%= preferences.showEconomicCalendar?'checked':'' %>> SHOW ECONOMIC CALENDAR</label>
-              <p class="micro">The default tab applies when no tab is specified in the URL. Hiding a widget does not disable trading safeguards.</p>
-            </fieldset>
-            <fieldset <%= settingsReady?'':'disabled' %>>
-              <legend>CALENDAR</legend>
-              <div class="settings-fields">
-                <label>DEFAULT CALENDAR CURRENCY
-                  <select name="calendarCurrency">
-                    <% (settingsReady?settingsCurrencies:Intl.supportedValuesOf('currency')).forEach(currency=>{ %>
-                      <option value="<%= currency %>" <%= preferences.calendarCurrency===currency?'selected':'' %>><%= currency %></option>
-                    <% }) %>
-                  </select>
-                </label>
-                <label>DEFAULT ANALYSIS PERIOD
-                  <select name="analysisRange">
-                    <% [['month','Selected month'],['7d','Last 7 days'],['30d','Last 30 days'],['all','All time']].forEach(([value,label])=>{ %>
-                      <option value="<%= value %>" <%= preferences.analysisRange===value?'selected':'' %>><%= label %></option>
-                    <% }) %>
-                  </select>
-                </label>
-              </div>
-              <p class="micro">Selections made inside the calendar are temporary. Save defaults here to keep them across visits.</p>
-            </fieldset>
-            <button type="submit" class="primary" <%= settingsReady?'':'disabled' %>>SAVE MY SETTINGS</button>
-          </form>
-        </section>
-        <section class="panel">
-          <div class="section-heading"><span>SECURITY / CHANGE PASSWORD</span></div>
-          <form method="post" action="/settings/password" class="journal-form">
-            <input type="hidden" name="_csrf" value="<%= csrf %>">
-            <label>CURRENT PASSWORD<input type="password" name="currentPassword" autocomplete="current-password" <%= settingsReady?'':'disabled' %> required></label>
-            <label>NEW PASSWORD<input type="password" name="newPassword" minlength="10" maxlength="128" autocomplete="new-password" <%= settingsReady?'':'disabled' %> required></label>
-            <label>CONFIRM NEW PASSWORD<input type="password" name="confirmPassword" minlength="10" maxlength="128" autocomplete="new-password" <%= settingsReady?'':'disabled' %> required></label>
-            <p class="micro">Use 10–128 characters (at most 72 UTF-8 bytes). Changing your password renews this browser's session; other signed-in sessions remain active.</p>
-            <button type="submit" class="outline" <%= settingsReady?'':'disabled' %>>CHANGE PASSWORD</button>
-          </form>
-        </section>
-        <section class="panel">
-          <div class="section-heading"><span>RULES &amp; DATA</span></div>
-          <p class="muted small">Manage your personal checklist in the Rules tab. Download your journal using CSV export. Notion synchronization is not connected yet.</p>
-          <div class="actions">
-            <a class="outline" href="#rules" data-tab-target="rules">MANAGE RULES</a>
-            <a class="outline" href="/export">EXPORT MY JOURNAL</a>
-          </div>
-        </section>
-      </section>
+      <%- include('settings',{preferences,settingsReady}) %>
 
       <footer>
         DISCIPLINE · MY RULES. MY EDGE.<br>
         <span>Personal discipline tool, not a broker-level trading lock.</span>
       </footer>
     </main>
-    <script id="trade-data" type="application/json"><%- JSON.stringify(trades.map(t => ({id: String(t._id), date: dayKey(t.createdAt, user.timezone), createdAt: t.createdAt.toISOString(), tradeTime: t.tradeTime || timeKey(t.createdAt, user.timezone), account: t.account || '', accountCount: Number(t.accountCount)||1, session: t.session || '', checklistCompleted: t.checklistCompleted ?? null, planDeviationReason: t.planDeviationReason || '', instrument: t.instrument, side: t.side, strategy: t.strategy || '', outcome: t.outcome, pnl: t.pnl, currency: t.currency || 'USD', emotion: t.emotion, followedPlan: t.followedPlan ?? null, isAPlus: t.isAPlus === true, notes: t.notes, tradingViewId: t.tradingViewId || '', images: t.images && t.images.length ? t.images.map(image => image.id) : (t.imageId ? [t.imageId] : []), videos: t.videos ? t.videos.map(video => ({id:video.id,mime:video.mime})) : []}))).replace(/</g, '\\u003c') %></script>
     <script id="no-setup-data" type="application/json"><%- JSON.stringify(noSetupRecords.map(entry => ({id:String(entry._id),date:entry.date,notes:entry.notes}))).replace(/</g, '\\u003c') %></script>
+    <script id="account-data" type="application/json"><%- JSON.stringify((user.tradingAccounts||[]).map(account=>({id:String(account._id),name:account.name,type:account.type,currency:account.currency,archived:account.archived}))).replace(/</g,'\\u003c') %></script>
+    <script id="trade-data" type="application/json"><%- JSON.stringify(trades.map(t => ({id: String(t._id), date: dayKey(journalDate(t), user.timezone), createdAt: journalDate(t).toISOString(), tradeTime: t.tradeTime || timeKey(journalDate(t), user.timezone), account: accountName(t), accounts: (t.accounts||[]).map(account=>({accountId:String(account.accountId),name:accountName({accounts:[account]})})), accountCount: Number(t.accountCount)||1, session: t.session || '', checklistCompleted: t.checklistCompleted ?? null, planDeviationReason: t.planDeviationReason || '', instrument: t.instrument, side: t.side, strategy: t.strategy || '', atm: t.atm || null, outcome: t.outcome, pnl: t.pnl, currency: t.currency || 'USD', emotion: t.emotion, followedPlan: t.followedPlan ?? null, isAPlus: t.isAPlus === true, notes: t.notes, tradingViewId: t.tradingViewId || '', images: t.images && t.images.length ? t.images.map(image => image.id) : (t.imageId ? [t.imageId] : []), videos: t.videos ? t.videos.map(video => ({id:video.id,mime:video.mime})) : []}))).replace(/</g, '\\u003c') %></script>
   </body>
 </html>

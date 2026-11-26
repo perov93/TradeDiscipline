@@ -310,6 +310,13 @@ if(ruleDialog&&ruleEditor){
 const dataElement=document.getElementById('trade-data');
 if(!dataElement)return;
 const trades=JSON.parse(dataElement.textContent);
+const managedAccounts=JSON.parse(document.getElementById('account-data').textContent);
+document.querySelectorAll('[data-account-open]').forEach(button=>button.addEventListener('click',event=>{
+  event.preventDefault();
+  event.stopPropagation();
+  if(button.closest('#accountPerformance'))showAccountTrades(button.dataset.accountOpen,getAnalysisRecords(trades),getAnalysisRangeLabel());
+  else showAccountTrades(button.dataset.accountOpen);
+}));
 const noSetupEntries=JSON.parse(document.getElementById('no-setup-data').textContent);
 function updatePlanDeviation(form){
   const followedPlan=form.querySelector('[name="followedPlan"]');
@@ -424,6 +431,10 @@ document.querySelectorAll('[data-image-upload]').forEach(form=>{
   const preview=form.querySelector('[data-upload-preview]');
   const videoInput=form.querySelector('[data-video-input]');
   const videoPreview=form.querySelector('[data-video-upload-preview]');
+  const uploadStatus=form.querySelector('[data-video-upload-status]');
+  const uploadBar=uploadStatus?.querySelector('progress');
+  const uploadMessage=uploadStatus?.querySelector('[role="status"]');
+  const uploadPercent=uploadStatus?.querySelector('[data-upload-percent]');
   const error=form.querySelector('.upload-error');
   const tradingViewInput=form.querySelector('[data-tradingview-input]');
   const maxVideos=Number(form.dataset.maxVideos)||3;
@@ -510,14 +521,20 @@ document.querySelectorAll('[data-image-upload]').forEach(form=>{
         const item=document.createElement('div');
         item.className='video-upload-item';
         const video=document.createElement('video');
-        video.src=url;
         video.controls=true;
         video.muted=true;
         video.playsInline=true;
         video.preload='metadata';
         const name=document.createElement('span');
-        name.textContent=file.name;
-        item.append(video,name);
+        name.textContent=`${file.name} · ${formatVideoSize(file.size)}`;
+        const duration=document.createElement('span');
+        duration.textContent='Reading duration…';
+        const updateDuration=()=>{duration.textContent=formatVideoDuration(video.duration)};
+        video.addEventListener('loadedmetadata',updateDuration);
+        video.addEventListener('durationchange',updateDuration);
+        video.addEventListener('error',updateDuration);
+        video.src=url;
+        item.append(video,name,duration);
         videoPreview.append(item);
       });
       videoPreview.hidden=!files.length;
@@ -526,6 +543,8 @@ document.querySelectorAll('[data-image-upload]').forEach(form=>{
   form.addEventListener('submit',async event=>{
     if(event.defaultPrevented)return;
     event.preventDefault();
+    const submit=form.querySelector('[type="submit"]');
+    if(submit.disabled)return;
     error.hidden=true;
     const existingCount=form.querySelectorAll('#tradeExistingImage .trade-existing-image, [data-existing-images] .trade-existing-image').length;
     const removingCount=form.querySelectorAll('#tradeExistingImage input[name="removeImages"]:checked, [data-existing-images] input[name="removeImages"]:checked').length;
@@ -543,20 +562,56 @@ document.querySelectorAll('[data-image-upload]').forEach(form=>{
         return;
       }
     }
-    const submit=form.querySelector('[type="submit"]');
+    const hasVideos=Boolean(videoInput?.files.length);
     submit.disabled=true;
     try{
-      const response=await fetch(form.action,{method:'POST',body:new FormData(form),headers:{'X-CSRF-Token':form.querySelector('[name="_csrf"]').value}});
-      if(!response.ok){
-        error.textContent=await response.text()||'Could not save this trade image.';
+      const body=new FormData(form);
+      const csrfToken=form.querySelector('[name="_csrf"]').value;
+      let destination,failure;
+      if(hasVideos){
+        uploadBar.removeAttribute('value');
+        uploadPercent.textContent='';
+        uploadStatus.hidden=false;
+        uploadMessage.textContent='Uploading video…';
+        const request=await new Promise((resolve,reject)=>{
+          const xhr=new XMLHttpRequest();
+          xhr.upload.addEventListener('progress',event=>{
+            if(!event.lengthComputable)return;
+            const percent=Math.floor(event.loaded/event.total*100);
+            uploadBar.value=percent;
+            uploadPercent.textContent=`${percent}%`;
+          });
+          xhr.upload.addEventListener('load',()=>{
+            uploadBar.value=100;
+            uploadPercent.textContent='100%';
+            uploadMessage.textContent='Upload complete. Saving record…';
+          });
+          xhr.addEventListener('load',()=>resolve(xhr));
+          for(const event of ['error','abort','timeout']){
+            xhr.addEventListener(event,()=>reject(new Error('Video upload interrupted')));
+          }
+          xhr.open('POST',form.action);
+          xhr.setRequestHeader('X-CSRF-Token',csrfToken);
+          xhr.send(body);
+        });
+        if(request.status>=200&&request.status<300)destination=request.responseURL;
+        else failure=request.responseText;
+      }else{
+        const response=await fetch(form.action,{method:'POST',body,headers:{'X-CSRF-Token':csrfToken}});
+        if(response.ok)destination=response.url;
+        else failure=await response.text();
+      }
+      if(!destination){
+        error.textContent=failure||'Could not save this record.';
         error.hidden=false;
         return;
       }
-      window.location.assign(response.url);
-    }catch(cause){
-      error.textContent='Unable to upload the image. Check your connection and try again.';
+      window.location.assign(destination);
+    }catch{
+      error.textContent=hasVideos?'Unable to upload the video. Check your connection and try again.':'Unable to save the record. Check your connection and try again.';
       error.hidden=false;
     }finally{
+      if(hasVideos)uploadStatus.hidden=true;
       submit.disabled=false;
     }
   });
@@ -566,6 +621,7 @@ const tradeFields={
   accountCount:document.getElementById('tradeAccountCount'),
   session:document.getElementById('tradeSession'),
   tradeTime:document.getElementById('tradeTime'),
+  tradeDate:document.getElementById('tradeDate'),
   instrument:document.getElementById('tradeInstrument'),
   side:document.getElementById('tradeSide'),
   outcome:document.getElementById('tradeOutcome'),
@@ -583,17 +639,26 @@ function editTrade(id,returnTo='calendar'){
   const trade=tradesById.get(id);
   if(!trade)throw new Error(`Trade record ${id} is not available for editing.`);
   tradeEditor.action='/trades/'+encodeURIComponent(id)+'/edit';
-  tradeFields.account.value=trade.account||'';
+  tradeFields.account.value=trade.accounts?.length?'':trade.account||'';
   tradeFields.accountCount.value=String(Number(trade.accountCount)||1);
   tradeFields.session.value=trade.session||'';
   tradeFields.tradeTime.value=trade.tradeTime||'';
+  tradeFields.tradeDate.value=trade.date;
   tradeFields.instrument.value=trade.instrument||'';
   tradeFields.side.value=trade.side||'';
   tradeFields.outcome.value=trade.outcome;
   tradeFields.pnl.value=Number(trade.pnl||0).toFixed(2);
   updateOutcomePnlWarning(tradeEditor);
   tradeFields.currency.value=trade.currency||'USD';
+  tradeEditor.dispatchEvent(new CustomEvent('accounts:edit',{detail:trade}));
   tradeFields.strategy.value=trade.strategy||'';
+  const atmSelect=document.getElementById('tradeAtmPreset');
+  if(atmSelect){
+    atmSelect.value='keep';
+    atmSelect.options[0].dataset.risk=trade.atm?.riskPerAccount||'';
+    atmSelect.options[0].textContent=trade.atm?`Keep saved: ${trade.atm.name} · $${trade.atm.riskPerAccount.toFixed(2)}/account`:'Keep: no ATM risk recorded';
+    atmSelect.dispatchEvent(new Event('change'));
+  }
   tradeFields.emotion.value=trade.emotion||'calm';
   tradeFields.isAPlus.checked=trade.isAPlus===true;
   tradeFields.followedPlan.value=trade.followedPlan===true?'yes':trade.followedPlan===false?'no':'unknown';
@@ -727,6 +792,8 @@ const analysisNoSetupCount=document.getElementById('analysisNoSetupCount');
 const analysisWinRate=document.getElementById('analysisWinRate');
 const analysisPlanRate=document.getElementById('analysisPlanRate');
 const analysisNetPnl=document.getElementById('analysisNetPnl');
+const analysisSessionBreakdown=document.getElementById('analysisSessionBreakdown');
+const analysisRBreakdown=document.getElementById('analysisRBreakdown');
 const analysisCurrency=document.getElementById('analysisCurrency');
 const analysisAccountFilter=document.getElementById('analysisAccountFilter');
 const analysisAccountToggle=document.getElementById('analysisAccountToggle');
@@ -738,11 +805,14 @@ const analysisAccountLabels=new Map();
 const selectedAnalysisAccounts=new Set();
 let draftAnalysisAccounts=new Set();
 const accountCurrencies=new Map();
+managedAccounts.forEach(account=>accountCurrencies.set(`managed:${account.id}`,{label:account.name,currencies:new Set([account.currency])}));
 trades.forEach(trade=>{
-  const account=(trade.account||'').trim();
-  const key=account?`account:${account}`:'unassigned';
-  if(!accountCurrencies.has(key))accountCurrencies.set(key,{label:account||'Unassigned',currencies:new Set()});
-  accountCurrencies.get(key).currencies.add(trade.currency||'USD');
+  getAnalysisAccountKeys(trade).forEach(key=>{
+    const profile=(trade.accounts||[]).find(account=>key===`managed:${account.accountId}`);
+    const label=profile?profile.name:(trade.account||'').trim()||'Unassigned';
+    if(!accountCurrencies.has(key))accountCurrencies.set(key,{label:profile?label:`${label} (legacy)`,currencies:new Set()});
+    accountCurrencies.get(key).currencies.add(trade.currency||'USD');
+  });
 });
 const accountOptions=[...accountCurrencies.entries()]
   .sort(([a],[b])=>{
@@ -795,7 +865,15 @@ const formatTotals=totals=>[...totals].sort(([a],[b])=>a.localeCompare(b))
 const formatPnl=(value,currency)=>`${currency} ${Number(value||0)>0?'+':''}${Number(value||0).toFixed(2)}`;
 function getAccountRecords(records){
   if(selectedAnalysisAccounts.size===allAnalysisAccountKeys.size)return records;
-  return records.filter(record=>selectedAnalysisAccounts.has(getAnalysisAccountKey(record)));
+  return records.filter(record=>getAnalysisAccountKeys(record).some(key=>selectedAnalysisAccounts.has(key)));
+}
+function getAnalysisRangeLabel(){
+  return analysisRange==='month'?title.textContent:
+    analysisRange==='day'?(selectedCalendarDate?`Selected day · ${selectedCalendarDate}`:'Select a day on the calendar'):
+      analysisRange==='7d'?'Last 7 days':analysisRange==='30d'?'Last 30 days':'All recorded trades';
+}
+function getAnalysisAccountKeys(record){
+  return record.accounts?.length?record.accounts.map(account=>`managed:${account.accountId}`):[getAnalysisAccountKey(record)];
 }
 function getAnalysisAccountKey(record){
   const account=(record.account||'').trim();
@@ -930,6 +1008,20 @@ function calculatePerformanceStats(items){
   const monthResults=[...months].map(([date,pnl])=>({date,pnl}));
   const wins=ordered.filter(trade=>trade.outcome==='WIN').length;
   const losses=ordered.filter(trade=>trade.outcome==='LOSS').length;
+  const rValues=ordered.filter(trade=>trade.atm&&trade.atm.riskPerAccount>0)
+    .map(trade=>Number(trade.pnl)/(Math.max(1,Number(trade.accountCount)||1)*trade.atm.riskPerAccount));
+  const R_BUCKET_DEFS=[
+    {key:'loss',label:'≤ 0R',test:r=>r<=0},
+    {key:'0-1',label:'0-1R',test:r=>r>0&&r<1},
+    {key:'1-2',label:'1-2R',test:r=>r>=1&&r<2},
+    {key:'2-3',label:'2-3R',test:r=>r>=2&&r<3},
+    {key:'3+',label:'3R+',test:r=>r>=3}
+  ];
+  const rBuckets=R_BUCKET_DEFS.map(bucket=>{
+    const matched=rValues.filter(bucket.test);
+    return{key:bucket.key,label:bucket.label,count:matched.length,totalR:matched.length?matched.reduce((sum,value)=>sum+value,0):0};
+  });
+  const rAboveZero=rValues.filter(value=>value>0).length;
   return{
     count:ordered.length,net,
     averageMonth:months.size?net/months.size:null,
@@ -943,8 +1035,112 @@ function calculatePerformanceStats(items){
     profitFactor:grossLoss?grossProfit/grossLoss:grossProfit?Infinity:null,
     bestTrade,worstTrade,
     bestMonth:monthResults.reduce((best,month)=>!best||month.pnl>best.pnl?month:best,null),
-    worstMonth:monthResults.reduce((worst,month)=>!worst||month.pnl<worst.pnl?month:worst,null)
+    worstMonth:monthResults.reduce((worst,month)=>!worst||month.pnl<worst.pnl?month:worst,null),
+    rCount:rValues.length,
+    averageR:rValues.length?rValues.reduce((sum,value)=>sum+value,0)/rValues.length:null,
+    totalR:rValues.length?rValues.reduce((sum,value)=>sum+value,0):null,
+    rWinRate:rValues.length?rAboveZero/rValues.length*100:null,
+    rAboveZero,
+    bestR:rValues.length?Math.max(...rValues):null,
+    worstR:rValues.length?Math.min(...rValues):null,
+    rBuckets
   };
+}
+function buildRDistributionCard(stats,{title,subtitle,emptyMessage}={}){
+  const card=document.createElement('div');
+  card.className='r-distribution-card';
+  if(title){
+    const head=document.createElement('div');
+    head.className='r-distribution-head';
+    const heading=document.createElement('h3');
+    heading.textContent=title;
+    head.append(heading);
+    if(subtitle){
+      const sub=document.createElement('p');
+      sub.textContent=subtitle;
+      head.append(sub);
+    }
+    if(stats.count){
+      const coverage=document.createElement('p');
+      const missing=stats.count-stats.rCount;
+      coverage.textContent=`${stats.rCount} of ${stats.count} trades have saved ATM risk.`+
+        (missing?` ${missing} excluded: initial risk was not recorded.`:'');
+      head.append(coverage);
+    }
+    card.append(head);
+  }
+  if(!stats.rCount){
+    const empty=document.createElement('p');
+    empty.className='analysis-empty';
+    empty.textContent=emptyMessage||'No trades used a saved MNQ ATM preset.';
+    card.append(empty);
+    return card;
+  }
+  const rSign=value=>`${value>=0?'+':''}${value.toFixed(2)}R`;
+  const toneSpan=value=>{
+    const span=document.createElement('span');
+    span.textContent=rSign(value);
+    span.className=value>0?'green':value<0?'red':'';
+    return span;
+  };
+  const statCell=(label,valueNode,detail)=>{
+    const cell=document.createElement('article');
+    cell.className='analysis-metric';
+    const name=document.createElement('span');
+    name.textContent=label;
+    const strong=document.createElement('strong');
+    if(typeof valueNode==='string')strong.textContent=valueNode;
+    else strong.append(valueNode);
+    cell.append(name,strong);
+    if(detail){
+      const small=document.createElement('small');
+      small.textContent=detail;
+      cell.append(small);
+    }
+    return cell;
+  };
+  const bestWorst=document.createElement('span');
+  bestWorst.append(toneSpan(stats.bestR),document.createTextNode(' / '),toneSpan(stats.worstR));
+  const statsRow=document.createElement('div');
+  statsRow.className='analysis-metrics r-distribution-stats';
+  statsRow.append(
+    statCell('TRADES WITH R',`${stats.rCount} / ${stats.count}`),
+    statCell('AVERAGE R',toneSpan(stats.averageR),'per trade with saved R'),
+    statCell('TOTAL R',toneSpan(stats.totalR),'trades with saved R only'),
+    statCell('ABOVE 0R',`${Math.round(stats.rWinRate)}%`,`${stats.rAboveZero} of ${stats.rCount} trades with saved R`),
+    statCell('BEST / WORST',bestWorst)
+  );
+  card.append(statsRow);
+  const bars=document.createElement('div');
+  bars.className='r-distribution-bars';
+  const maxCount=Math.max(1,...stats.rBuckets.map(bucket=>bucket.count));
+  stats.rBuckets.forEach(bucket=>{
+    const percentage=bucket.count/stats.rCount*100;
+    const col=document.createElement('div');
+    col.className=`r-bar-col r-bucket-${bucket.key==='3+'?'3plus':bucket.key}`;
+    const count=document.createElement('span');
+    count.className='r-bar-count';
+    const small=document.createElement('small');
+    small.textContent=`${Math.round(percentage)}%`;
+    count.append(document.createTextNode(String(bucket.count)),small);
+    const track=document.createElement('div');
+    track.className='r-bar-track';
+    track.setAttribute('aria-hidden','true');
+    const fill=document.createElement('div');
+    fill.className='r-bar-fill';
+    fill.style.height=bucket.count?`${Math.max(6,bucket.count/maxCount*100)}%`:'0%';
+    track.append(fill);
+    const label=document.createElement('span');
+    label.className='r-bar-label';
+    label.textContent=bucket.label;
+    const total=document.createElement('span');
+    total.className=`r-bar-total ${bucket.totalR>0?'green':bucket.totalR<0?'red':''}`;
+    total.textContent=`${rSign(bucket.totalR)} total`;
+    col.append(count,track,label,total);
+    bars.append(col);
+  });
+  card.append(bars);
+  return card;
 }
 function renderPerformanceStats(items,currency){
   const container=document.getElementById('performanceStats');
@@ -957,7 +1153,7 @@ function renderPerformanceStats(items,currency){
       ['NET PROFIT',stats.count?money(stats.net):'—','Realized journal P&L',stats.net],
       ['AVERAGE PER MONTH',money(stats.averageMonth),`${stats.profitableMonths} of ${stats.recordedMonths} recorded months profitable`,stats.averageMonth],
       ['AVERAGE PER TRADE',money(stats.averageTrade),'Net result after journaled losses',stats.averageTrade],
-      ['CURRENT BALANCE','—','Unavailable: account balance is not tracked'],
+      ['CURRENT BALANCE','—','Unavailable: broker balance is not tracked; see separate journal tracker estimates below'],
       ['DEPOSITS','—','Unavailable: deposits are not tracked'],
       ['WITHDRAWALS','—','Unavailable: withdrawals are not tracked']
     ]},
@@ -975,7 +1171,10 @@ function renderPerformanceStats(items,currency){
       ['BEST TRADE',stats.bestTrade?money(Number(stats.bestTrade.pnl)):'—',tradeDetail(stats.bestTrade),stats.bestTrade?Number(stats.bestTrade.pnl):null],
       ['WORST TRADE',stats.worstTrade?money(Number(stats.worstTrade.pnl)):'—',tradeDetail(stats.worstTrade),stats.worstTrade?Number(stats.worstTrade.pnl):null],
       ['BEST MONTH',stats.bestMonth?money(stats.bestMonth.pnl):'—',stats.bestMonth?.date||'No recorded months',stats.bestMonth?.pnl],
-      ['WORST MONTH',stats.worstMonth?money(stats.worstMonth.pnl):'—',stats.worstMonth?.date||'No recorded months',stats.worstMonth?.pnl]
+      ['WORST MONTH',stats.worstMonth?money(stats.worstMonth.pnl):'—',stats.worstMonth?.date||'No recorded months',stats.worstMonth?.pnl],
+      ['AVERAGE R (MNQ ATM)',stats.averageR===null?'—':`${stats.averageR.toFixed(2)}R`,
+        stats.rCount?`${stats.rCount} of ${stats.count} trades used a saved ATM preset · total ${stats.totalR.toFixed(2)}R`:'Unavailable: no trades in this period used a saved MNQ ATM preset',
+        stats.averageR]
     ]}
   ];
   groups.forEach(group=>{
@@ -1005,15 +1204,48 @@ function renderPerformanceStats(items,currency){
   document.getElementById('performanceStatsCaption').textContent=currency?
     `${currency} · ${analysisPeriodLabel.textContent} · journal records only`:'No trades in this period';
 }
+function renderAccountPerformance(items){
+  const cards=[...document.getElementById('accountPerformance').querySelectorAll('[data-account-stats]')];
+  cards.forEach(card=>{
+    const id=card.dataset.accountStats;
+    card.hidden=!selectedAnalysisAccounts.has(`managed:${id}`)||card.dataset.currency!==selectedAnalysisCurrency;
+    if(card.hidden)return;
+    const records=items.filter(trade=>(trade.accounts||[]).some(account=>account.accountId===id)&&
+      (trade.currency||'USD')===card.dataset.currency);
+    const stats=calculatePerformanceStats(records);
+    card.querySelector('[data-account-period]').textContent=`Selected period: ${stats.count} linked ${stats.count===1?'trade':'trades'} · ${
+      stats.winRate===null?'Win rate unavailable':stats.winRate.toFixed(1)+'% win rate'} · ${
+      formatPnl(stats.net,card.dataset.currency)} combined P&L, not individual account profit`;
+  });
+  document.getElementById('accountPerformanceEmpty').hidden=cards.some(card=>!card.hidden);
+}
 function showStrategyTrades(group,periodLabel,records=trades){
+  const strategyKey=(group.trades[0]?.strategy||'').trim().toLocaleLowerCase();
+  showTradeRecords(group,periodLabel,records.filter(trade=>(trade.strategy||'').trim().toLocaleLowerCase()===strategyKey));
+}
+function showAccountTrades(id,periodRecords=trades,periodLabel='All linked trades'){
+  const account=managedAccounts.find(item=>item.id===id);
+  if(!account){
+    window.alert('This trading account is unavailable. Reload the dashboard.');
+    return;
+  }
+  const matches=trade=>(trade.accounts||[]).some(item=>item.accountId===id);
+  showTradeRecords({name:account.name,trades:periodRecords.filter(matches)},periodLabel,trades.filter(matches),account);
+}
+function showTradeRecords(group,periodLabel,allRecords,account=null){
   const dialog=document.getElementById('strategyTradesDialog');
   document.getElementById('strategyTradesTitle').textContent=group.name;
+  document.getElementById('recordsDialogEyebrow').textContent=account?'TRADING ACCOUNT RECORDS':'STRATEGY RECORDS';
+  document.getElementById('closeRecordsDialog').setAttribute('aria-label',account?'Close account records':'Close strategy records');
+  const tracking=document.getElementById('accountRecordsTracking');
+  tracking.hidden=!account;
+  tracking.querySelector('details').open=false;
+  tracking.querySelectorAll('[data-account-record-tracker]').forEach(panel=>{panel.hidden=!account||panel.dataset.accountRecordTracker!==account.id});
   const summary=document.getElementById('strategyTradesSummary');
   const list=document.getElementById('strategyTradesList');
   const range=document.getElementById('strategyTradesRange');
   const filters=[...dialog.querySelectorAll('[data-strategy-outcome]')];
-  const strategyKey=(group.trades[0]?.strategy||'').trim().toLocaleLowerCase();
-  const allRecords=records.filter(trade=>(trade.strategy||'').trim().toLocaleLowerCase()===strategyKey);
+  range.setAttribute('aria-label',account?'Account records period':'Strategy records period');
   const node=(tag,className,text='')=>{
     const element=document.createElement(tag);
     element.className=className;
@@ -1034,7 +1266,7 @@ function showStrategyTrades(group,periodLabel,records=trades){
     const items=range.value==='period'?group.trades:range.value==='all'?allRecords:allRecords.filter(trade=>trade.date.startsWith(range.value));
     const currencies=[...new Set(items.map(trade=>trade.currency||'USD'))].sort();
     const label=range.value==='period'?periodLabel:range.value==='all'?'All time':monthLabel(range.value);
-    document.getElementById('strategyTradesPeriod').textContent=`${label} · ${items.length} ${items.length===1?'trade':'trades'} · ${currencies.join(' / ')||'no currencies'}`;
+    document.getElementById('strategyTradesPeriod').textContent=`${label} · ${items.length} ${items.length===1?'trade':'trades'} · ${currencies.join(' / ')||'no currencies'}${account?' · combined results, not individual account profit':''}`;
     summary.replaceChildren();
     const card=label=>{
       const cell=node('div','strategy-summary-cell');
@@ -1042,7 +1274,7 @@ function showStrategyTrades(group,periodLabel,records=trades){
       summary.append(cell);
       return cell;
     };
-    const net=card('NET P&L');
+    const net=card(account?'COMBINED P&L':'NET P&L');
     [...currencyTotals(items)].sort(([a],[b])=>a.localeCompare(b)).forEach(([currency,total])=>{
       net.append(node('strong',tone(total),formatPnl(total,currency)));
     });
@@ -1096,14 +1328,20 @@ function showStrategyTrades(group,periodLabel,records=trades){
         if(trade.side)heading.append(node('span',`strategy-trade-side${trade.side==='SELL'?' is-sell':''}`,trade.side));
         heading.append(node('span',`strategy-trade-outcome ${trade.outcome==='WIN'?'green':trade.outcome==='LOSS'?'red':''}`,trade.outcome==='BREAKEVEN'?'BREAK-EVEN':trade.outcome));
         record.append(heading,node('span',`strategy-trade-amount ${tone(value)}`,formatPnl(value,trade.currency||'USD')),node('span','strategy-trade-chevron','›'));
-        record.append(node('span','strategy-trade-meta',[trade.tradeTime,trade.account,trade.session].filter(Boolean).join(' · ')));
+        const metaParts=[trade.tradeTime,trade.account,trade.session].filter(Boolean);
+        if(trade.atm&&trade.atm.riskPerAccount>0)metaParts.push(`${trade.atm.name} · ${(value/(Math.max(1,Number(trade.accountCount)||1)*trade.atm.riskPerAccount)).toFixed(2)}R`);
+        record.append(node('span','strategy-trade-meta',metaParts.join(' · ')));
         if(trade.notes)record.append(node('span','strategy-trade-notes',trade.notes));
         record.addEventListener('click',()=>{
           const [year,month]=trade.date.split('-').map(Number);
           current.setFullYear(year,month-1,1);
           dialog.close();
+          if(account){
+            activateTab('calendar');
+            window.history.pushState(null,'','#calendar');
+          }
           renderCalendar();
-          showDay(trade.date,trades.filter(item=>item.date===trade.date));
+          showDay(trade.date,(account?allRecords:trades).filter(item=>item.date===trade.date),account?account.name:'');
           selected.scrollIntoView({behavior:'smooth',block:'start'});
         });
         list.append(record);
@@ -1111,6 +1349,7 @@ function showStrategyTrades(group,periodLabel,records=trades){
     });
     if(!visible.length)list.append(node('p','analysis-empty','No trades match these filters.'));
     list.scrollTop=0;
+    document.getElementById('recordsDialogBody').scrollTop=0;
   };
   range.onchange=render;
   filters.forEach(button=>{
@@ -1165,7 +1404,8 @@ function renderAnalysis(){
   const accountRecords=getAccountRecords(trades);
   const items=getAnalysisRecords(accountRecords);
   analysisNoSetupCount.textContent=String(getAnalysisRecords(noSetupEntries).length);
-  const currencies=[...currencyTotals(items).keys()].sort();
+  const currencies=[...new Set([...currencyTotals(items).keys(),...managedAccounts.filter(account=>
+    selectedAnalysisAccounts.has(`managed:${account.id}`)).map(account=>account.currency)])].sort();
   if(!currencies.includes(selectedAnalysisCurrency))selectedAnalysisCurrency=currencies[0]||'';
   analysisCurrency.replaceChildren();
   currencies.forEach(currency=>{
@@ -1202,6 +1442,48 @@ function renderAnalysis(){
   analysisWinRate.textContent=decisiveTrades?`${Math.round(wins/decisiveTrades*100)}%`:'—';
   analysisPlanRate.textContent=adherence.known?`${Math.round(adherence.followed/adherence.known*100)}%`:'—';
   analysisNetPnl.replaceChildren();
+  analysisSessionBreakdown.replaceChildren();
+  const sessionCounts=new Map();
+  items.forEach(trade=>{
+    const session=String(trade.session||'').trim()||'Not recorded';
+    sessionCounts.set(session,(sessionCounts.get(session)||0)+1);
+  });
+  if(!items.length){
+    const empty=document.createElement('p');
+    empty.className='analysis-empty';
+    empty.textContent='No trades in this period.';
+    analysisSessionBreakdown.append(empty);
+  }else{
+    [...sessionCounts].sort(([a,countA],[b,countB])=>
+      countB-countA||(a==='Not recorded'?1:b==='Not recorded'?-1:a.localeCompare(b))
+    ).forEach(([session,count])=>{
+      const percentage=count/items.length*100;
+      const row=document.createElement('div');
+      row.className='session-analysis-row';
+      row.setAttribute('role','listitem');
+      const heading=document.createElement('div');
+      heading.className='session-analysis-heading';
+      const name=document.createElement('strong');
+      name.textContent=session;
+      const detail=document.createElement('span');
+      detail.textContent=`${count} ${count===1?'trade':'trades'} · ${percentage.toFixed(1)}%`;
+      const track=document.createElement('div');
+      track.className='session-analysis-track';
+      track.setAttribute('aria-hidden','true');
+      const fill=document.createElement('span');
+      fill.style.width=`${percentage}%`;
+      track.append(fill);
+      heading.append(name,detail);
+      row.append(heading,track);
+      analysisSessionBreakdown.append(row);
+    });
+  }
+  const rStats=calculatePerformanceStats(items);
+  analysisRBreakdown.replaceChildren(buildRDistributionCard(rStats,{
+    title:'R:R DISTRIBUTION',
+    subtitle:'Realized R for trades with a saved ATM preset',
+    emptyMessage:'No trades in this period used a saved MNQ ATM preset.'
+  }));
   const totals=currencyTotals(items);
   if(!totals.size){
     const empty=document.createElement('span');
@@ -1218,11 +1500,9 @@ function renderAnalysis(){
       analysisNetPnl.append(row);
     });
   }
-  const rangeLabel=analysisRange==='month'?title.textContent:
-    analysisRange==='day'?(selectedCalendarDate?`Selected day · ${selectedCalendarDate}`:'Select a day on the calendar'):
-      analysisRange==='7d'?'Last 7 days':analysisRange==='30d'?'Last 30 days':'All recorded trades';
+  const rangeLabel=getAnalysisRangeLabel();
   const accountLabel=getAnalysisAccountLabel();
-  const periodLabel=accountLabel?`${rangeLabel} · ${accountLabel}`:rangeLabel;
+  const periodLabel=(accountLabel?`${rangeLabel} · ${accountLabel}`:rangeLabel)+' · combined trade results, not individual account profit';
   analysisPeriodLabel.textContent=periodLabel;
   renderStrategyAnalysis(items,periodLabel,accountRecords);
   analysisRangeButtons.forEach(button=>{
@@ -1231,6 +1511,7 @@ function renderAnalysis(){
     button.setAttribute('aria-pressed',String(active));
   });
   renderPerformanceStats(items,selectedAnalysisCurrency);
+  renderAccountPerformance(items);
   renderEquityChart(items,selectedAnalysisCurrency);
   const outcomes=[
     {label:'WINS',count:wins,className:'win'},
@@ -1285,7 +1566,7 @@ function planAdherence(items){
     unknown:items.length-known.length
   };
 }
-function showDay(date,items){
+function showDay(date,items,accountName=''){
   selectedCalendarDate=date;
   if(analysisRange==='day')renderAnalysis();
   grid.querySelectorAll('.day').forEach(button=>{
@@ -1305,7 +1586,7 @@ function showDay(date,items){
   const titleWrap=make('div','day-records-title');
   const [y,m,d]=date.split('-').map(Number);
   titleWrap.append(
-    make('span','day-records-kicker','RECORDS'),
+    make('span','day-records-kicker',accountName?`ACCOUNT RECORDS · ${accountName}`:'RECORDS'),
     make('h3','',new Intl.DateTimeFormat('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(y,m-1,d))))
   );
   heading.append(titleWrap);
@@ -1506,13 +1787,17 @@ function showDay(date,items){
     meta.append(strategy);
     record.append(meta);
     const chips=make('div','record-chips');
+    if(trade.atm && trade.atm.riskPerAccount>0 && currency==='USD'){
+      const ratio=Number(trade.pnl)/(Number(trade.accountCount||1)*trade.atm.riskPerAccount);
+      chips.append(make('span','record-chip',`${trade.atm.name} · ${ratio.toFixed(2)}R realized`));
+    }
     if(trade.isAPlus)chips.append(make('span','record-chip record-chip-good','A+ SETUP'));
     const emotion=trade.emotion||'calm';
     chips.append(make('span',`record-chip ${emotion==='calm'?'':'record-chip-warn'}`,emotion.toUpperCase()));
     const planStatus=trade.followedPlan===true?'PLAN FOLLOWED':trade.followedPlan===false?'PLAN BROKEN':'PLAN STATUS UNKNOWN';
     const planClass=trade.followedPlan===true?'record-chip-good':trade.followedPlan===false?'record-chip-bad':'';
     chips.append(make('span',`record-chip ${planClass}`,planStatus));
-    if(trade.checklistCompleted===true)chips.append(make('span','record-chip','CHECKLIST COMPLETED'));
+    if(trade.checklistCompleted===true)chips.append(make('span','record-chip record-chip-good','CHECKLIST COMPLETED'));
     else if(trade.checklistCompleted===false)chips.append(make('span','record-chip record-chip-bad','CHECKLIST MISSED'));
     record.append(chips);
     const makeImages=(withOverlay=true)=>{
@@ -1545,6 +1830,7 @@ function showDay(date,items){
         const snapshotButton=createTradingViewPreviewButton(trade.tradingViewId,`Preview TradingView snapshot for ${trade.instrument||'trade'}`);
         if(snapshotButton){
           snapshotButton.classList.add('record-image');
+          snapshotButton.append(make('span','record-image-source','TRADINGVIEW LINK'));
           if(withOverlay)snapshotButton.append(make('span','record-image-enlarge','⤢ ENLARGE'));
           gallery.append(snapshotButton);
         }
@@ -1583,6 +1869,10 @@ function showDay(date,items){
     appendNote(info,'WHY THE PLAN BROKE',trade.planDeviationReason,true,true);
     const listChips=make('div','record-chips');
     listChips.append(make('span',`record-chip ${tone==='win'?'record-chip-good':tone==='loss'?'record-chip-bad':''}`,outcome));
+    if(trade.atm && trade.atm.riskPerAccount>0 && currency==='USD'){
+      const ratio=Number(trade.pnl)/(accountCount*trade.atm.riskPerAccount);
+      listChips.append(make('span','record-chip',`${trade.atm.name} · ${ratio.toFixed(2)}R realized`));
+    }
     [trade.instrument,trade.side,trade.session,currency].filter(Boolean).forEach(value=>listChips.append(make('span','record-chip',value)));
     listChips.append(make('span',`record-chip ${planClass}`,planStatus));
     info.append(listChips);

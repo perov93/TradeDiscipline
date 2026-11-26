@@ -16,7 +16,10 @@ function element(){
   };
 }
 function setup(){
-  const nodes={strategyAnalysis:element(),strategyAnalysisCaption:element(),strategyTradesTitle:element(),strategyTradesPeriod:element(),strategyTradesSummary:element(),strategyTradesRange:element(),strategyTradesList:element(),strategyTradesDialog:element()};
+  const nodes=Object.fromEntries(['strategyAnalysis','strategyAnalysisCaption','strategyTradesTitle','strategyTradesPeriod','strategyTradesSummary','strategyTradesRange','strategyTradesList','strategyTradesDialog','recordsDialogEyebrow','closeRecordsDialog','accountRecordsTracking','recordsDialogBody'].map(id=>[id,element()]));
+  const trackerPanels=['a','b','empty'].map(id=>({...element(),dataset:{accountRecordTracker:id}}));
+  nodes.accountRecordsTracking.querySelector=()=>({open:false});
+  nodes.accountRecordsTracking.querySelectorAll=()=>trackerPanels;
   const filters=['ALL','WIN','LOSS'].map(outcome=>Object.assign(element(),{dataset:{strategyOutcome:outcome}}));
   nodes.strategyTradesDialog.querySelectorAll=()=>filters;
   nodes.strategyTradesDialog.showModal=function(){this.open=true};
@@ -25,7 +28,8 @@ function setup(){
   const context=vm.createContext({
     document:{getElementById:id=>nodes[id],createElement:()=>element()},
     formatPnl:(value,currency)=>`${currency} ${value}`,current:new Date(2026,0,1),
-    trades:[],selected,renderCalendar(){},showDay(date,items){context.shown={date,items}},
+    trades:[],managedAccounts:[],selected,renderCalendar(){},showDay(date,items){context.shown={date,items}},
+    activateTab(id){context.activeTab=id},window:{history:{pushState(state,title,hash){context.hash=hash}}},
     currencyTotals:items=>items.reduce((totals,trade)=>{
       const currency=trade.currency||'USD';
       totals.set(currency,(totals.get(currency)||0)+Number(trade.pnl||0));
@@ -35,7 +39,7 @@ function setup(){
   vm.runInContext(source.slice(source.indexOf('function calculatePerformanceStats('),source.indexOf('function renderPerformanceStats(')),context);
   vm.runInContext(source.slice(source.indexOf('function planAdherence('),source.indexOf('function showDay(')),context);
   vm.runInContext(block,context);
-  return {nodes,filters,render:context.renderStrategyAnalysis,context};
+  return {nodes,filters,render:context.renderStrategyAnalysis,context,trackerPanels};
 }
 
 test('strategy win rates group names, exclude break-even and combine currencies',()=>{
@@ -58,6 +62,49 @@ test('strategy win rates group names, exclude break-even and combine currencies'
   assert.equal(other.children[2].textContent,'—');
   assert.equal(other.children[2].attributes['aria-label'],'Win rate unavailable');
   assert.deepEqual(rows.filter(row=>row.children[0].textContent==='No strategy').map(row=>row.children[2].textContent).sort(),['0%','100%']);
+});
+
+test('account records use stable IDs across strategies, preserve combined copied results and scope day navigation',()=>{
+  const {nodes,filters,context,trackerPanels}=setup();
+  context.managedAccounts=[{id:'a',name:'Renamed Apex'},{id:'b',name:'Other'},{id:'empty',name:'Empty'}];
+  const record=(id,date,pnl,accounts,strategy='')=>({id,date,createdAt:`${date}T12:00:00Z`,pnl,accounts:accounts.map(accountId=>({accountId,name:'Old snapshot'})),
+    account:'Old snapshot',accountCount:accounts.length,strategy,outcome:pnl<0?'LOSS':'WIN',currency:'USD'});
+  context.trades=[
+    record('1','2026-01-02',100,['a','b'],'Breakout'),record('2','2026-01-03',-30,['a'],'Pullback'),
+    record('3','2026-01-02',900,['b'],'Breakout'),{...record('4','2026-01-02',700,[]),account:'Renamed Apex'},
+    record('5','2025-12-01',50,['a'],'Breakout')
+  ];
+  context.showAccountTrades('a',context.trades.slice(0,4),'January 2026');
+  assert.equal(nodes.strategyTradesTitle.textContent,'Renamed Apex');
+  assert.equal(nodes.recordsDialogEyebrow.textContent,'TRADING ACCOUNT RECORDS');
+  assert.equal(nodes.closeRecordsDialog.attributes['aria-label'],'Close account records');
+  assert.equal(nodes.accountRecordsTracking.hidden,false);
+  assert.deepEqual(trackerPanels.map(panel=>panel.hidden),[false,true,true]);
+  assert.match(nodes.strategyTradesPeriod.textContent,/2 trades.*combined results, not individual account profit/);
+  assert.equal(nodes.strategyTradesSummary.children[0].children[0].textContent,'COMBINED P&L');
+  assert.equal(nodes.strategyTradesSummary.children[0].children[1].textContent,'USD 70');
+  const records=()=>nodes.strategyTradesList.children.filter(node=>node.className.startsWith('strategy-trade-record'));
+  assert.equal(records().length,2);
+  filters[1].onclick();
+  assert.equal(records().length,1);
+  assert.equal(nodes.strategyTradesSummary.children[0].children[1].textContent,'USD 70');
+  records()[0].click();
+  assert.equal(context.activeTab,'calendar');
+  assert.equal(context.hash,'#calendar');
+  assert.deepEqual(Array.from(context.shown.items,record=>record.id),['1']);
+  context.showAccountTrades('a',context.trades.slice(0,4),'January 2026');
+  nodes.strategyTradesRange.value='all';
+  nodes.strategyTradesRange.onchange();
+  assert.equal(records().length,3);
+  assert.equal(nodes.strategyTradesSummary.children[0].children[1].textContent,'USD 120');
+  nodes.strategyTradesDialog.close();
+  context.showStrategyTrades({name:'Breakout',trades:[context.trades[0]]},'January 2026',context.trades);
+  assert.equal(nodes.accountRecordsTracking.hidden,true);
+  assert.equal(nodes.recordsDialogEyebrow.textContent,'STRATEGY RECORDS');
+  nodes.strategyTradesDialog.close();
+  context.showAccountTrades('empty');
+  assert.equal(nodes.strategyTradesList.children[0].textContent,'No trades match these filters.');
+  assert.equal(nodes.strategyTradesSummary.children[0].children.length,2);
 });
 
 test('strategy month and all-time drill-downs stay within the selected account records',()=>{

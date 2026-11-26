@@ -1,5 +1,18 @@
 const mongoose=require('mongoose');
 const {Schema,model}=mongoose;
+const {DEFAULT_PRESETS,STOP_MANAGEMENT}=require('../lib/atm');
+const {MODES,PLATFORMS,validDate,validMoney}=require('../lib/account-tracking');
+const {LIFECYCLE_LABELS}=require('../lib/account-lifecycle');
+const trackingSchema=new Schema({
+  enabled:{type:Boolean,required:true,default:true},
+  phase:{type:String,enum:['evaluation','funded'],required:true},
+  mode:{type:String,enum:MODES,required:true},
+  platform:{type:String,enum:PLATFORMS,required:true},
+  startDate:{type:String,required:true,validate:{validator:validDate,message:'Choose a valid tracking start date.'}},
+  startingBalance:{type:Number,required:true,validate:{validator:validMoney,message:'Enter a valid starting balance.'}},
+  profitTarget:{type:Number,required:true,validate:{validator:validMoney,message:'Enter a valid profit target.'}},
+  drawdown:{type:Number,required:true,validate:{validator:function(value){return validMoney(value)&&value<this.startingBalance},message:'Drawdown must be positive and smaller than the starting balance.'}}
+},{_id:false});
 const userSchema=new Schema({email:{type:String,required:true,unique:true,lowercase:true,trim:true},passwordHash:{type:String,required:true},name:{type:String,required:true,trim:true,maxlength:80},limits:{maxTrades:{type:Number,default:3,min:1,max:100},maxLosses:{type:Number,default:2,min:1,max:100},cooldownMinutes:{type:Number,default:15,min:1,max:240}},timezone:{type:String,default:'Europe/Sofia'}},{timestamps:true});
 const limitsSchema=new Schema({
   maxTrades:{type:Number,required:true,min:1,max:100},
@@ -20,6 +33,36 @@ const preferencesSchema=new Schema({
   motivationalMessage:{type:String,default:DEFAULT_PREFERENCES.motivationalMessage,trim:true,maxlength:500}
 },{_id:false});
 userSchema.add({
+  tradingAccounts:{type:[new Schema({
+    name:{type:String,required:true,trim:true,maxlength:80},
+    type:{type:String,enum:['evaluation','funded','personal','demo'],required:true},
+    currency:{type:String,required:true,match:/^[A-Z]{3}$/},
+    archived:{type:Boolean,default:false},
+    tracking:{type:trackingSchema,default:null},
+    lifecycleEvents:{type:[new Schema({
+      kind:{type:String,enum:Object.keys(LIFECYCLE_LABELS),required:true},
+      date:{type:String,required:true,validate:{validator:validDate,message:'Choose a valid event date.'}},
+      recordedAt:{type:Date,required:true,default:Date.now},
+      notes:{type:String,default:'',trim:true,maxlength:500},
+      amount:{type:Number,default:null,validate:{validator:function(value){return this.kind==='payout'?validMoney(value):value===null},message:'Only payouts require a positive monetary amount.'}},
+      trackingSnapshot:{type:trackingSchema,default:null}
+    })],default:[]}
+  })],default:[]},
+  accountSelections:{type:[new Schema({
+    name:{type:String,required:true,trim:true,maxlength:80},
+    accountIds:{type:[Schema.Types.ObjectId],default:[]}
+  })],default:[]},
+  atmSettings:{type:new Schema({
+    presets:{type:[new Schema({
+      name:{type:String,required:true,trim:true,maxlength:80},
+      targets:{type:[new Schema({
+        contracts:{type:Number,required:true,min:1,validate:{validator:Number.isInteger,message:'Contracts must be a whole number.'}},
+        takeProfitPoints:{type:Number,required:true,min:0},
+        stopLossPoints:{type:Number,required:true,min:0.01},
+        stopManagement:{type:String,enum:STOP_MANAGEMENT,default:'stop',required:true}
+      },{_id:false})],validate:{validator:value=>Array.isArray(value)&&value.length>=1&&value.length<=20,message:'A preset needs between 1 and 20 targets.'}}
+    })],default:()=>DEFAULT_PRESETS.map((preset,index)=>({...preset,_id:`00000000000000000000000${index+1}`}))}
+  },{_id:false}),default:()=>({})},
   preferences:{type:preferencesSchema,default:()=>({})},
   pendingSettings:{type:new Schema({
     timezone:{type:String,required:true},
@@ -36,6 +79,12 @@ setupExampleSchema.add({
   accountCount:{type:Number,default:null,min:1,max:100,validate:{validator:value=>value==null||Number.isInteger(value),message:'Account count must be a whole number.'}}
 });
 tradeSchema.add({isAPlus:{type:Boolean,default:false}});
+tradeSchema.add({accounts:{type:[new Schema({
+  accountId:{type:Schema.Types.ObjectId,required:true},
+  name:{type:String,required:true,maxlength:80}
+},{_id:false})],default:[]}});
+tradeSchema.add({atm:{type:new Schema({name:{type:String,required:true},riskPerAccount:{type:Number,required:true,min:0.01}},{_id:false}),default:null}});
+tradeSchema.add({occurredAt:{type:Date,default:null}});
 const stateSchema=new Schema({user:{type:Schema.Types.ObjectId,ref:'User',unique:true,required:true},dayKey:{type:String,default:''},stopped:{type:Boolean,default:false},cooldownUntil:{type:Date,default:null},checks:{type:[String],default:[]},checkTime:{type:Date,default:null}},{timestamps:true});
 const eventSchema=new Schema({user:{type:Schema.Types.ObjectId,ref:'User',required:true,index:true},type:{type:String,required:true},detail:{type:String,default:''},at:{type:Date,default:Date.now}},{timestamps:true});
 const noSetupSchema=new Schema({user:{type:Schema.Types.ObjectId,ref:'User',required:true,index:true},date:{type:String,required:true,match:/^\d{4}-\d{2}-\d{2}$/},notes:{type:String,default:'',maxlength:3000}},{timestamps:true});

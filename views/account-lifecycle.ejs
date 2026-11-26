@@ -1,0 +1,87 @@
+<% const lifecycle=typeof accountLifecycles!=='undefined'?accountLifecycles.get(String(account._id)):
+     typeof accountLifecycleFor==='function'?accountLifecycleFor(account,typeof trades!=='undefined'?trades:undefined):null;
+   const canEdit=typeof editable!=='undefined'&&editable;
+   const phases=lifecycle&&lifecycle.journal?lifecycle.journal.phases:[];
+   const current=phases[phases.length-1], previous=phases.slice(0,-1);
+   const actionLabels={evaluation:'Record evaluation start',passed:'Confirm passed',funded:'Confirm funded',blown:'Confirm blown',closed:'Confirm closed',payout:'Record payout received'}; %>
+<section class="st-tracker-summary st-lifecycle" data-account-journal tabindex="-1" aria-label="<%= account.name %> journal tracker and account history">
+  <% if(!lifecycle){ %>
+    <p class="notice warning">Restart the app server to enable confirmed account history.</p>
+  <% }else{ %>
+    <% if(!lifecycle.journal){ %>
+      <p class="notice warning">Journal data is unavailable in this view. Refresh the dashboard to load linked-trade progress.</p>
+    <% }else if(lifecycle.journal.error){ %>
+      <p class="notice danger"><%= lifecycle.journal.error %></p>
+    <% }else{ %>
+      <% if(current&&!current.config){ %>
+        <p class="notice warning">Restart the app server to load the compact journal tracker.</p>
+      <% }else if(current){ %>
+        <%- include('account-tracking',{account,phaseProgress:current}) %>
+      <% }else{ %>
+        <div class="st-tracker-head"><h4>JOURNAL TRACKER</h4><span class="st-chip is-off">Off</span></div>
+        <p class="st-note"><%= lifecycle.journal.linkedCount %> linked journal entries. <% if(canEdit){ %>Enable tracking in Account &amp; Tracker Settings below.<% }else{ %><a href="#settings">Configure tracker rules in Settings.</a><% } %></p>
+      <% } %>
+      <% previous.forEach(progress=>{ %>
+        <% if(progress.estimate.error){ %><p class="notice danger" role="alert"><%= progress.phase %>: <%= progress.estimate.error %></p>
+        <% }else if(progress.estimate.firstBreach){ %><p class="st-snapshot-alert" role="status">Earlier <%= progress.phase %>: estimated breach on <%= progress.estimate.firstBreach.date %>.</p><% } %>
+      <% }) %>
+      <% if(previous.length){ %>
+        <details class="st-stats-info st-previous-phases"><summary>Earlier phases · <%= previous.length %></summary>
+          <% previous.forEach(progress=>{ %>
+            <% if(progress.config){ %><%- include('account-tracking',{account,phaseProgress:progress}) %>
+            <% }else{ %><p class="notice warning">Restart the app server to load earlier phase details.</p><% } %>
+          <% }) %>
+        </details>
+      <% } %>
+    <% } %>
+    <details class="st-lifecycle-confirmations">
+      <summary>History &amp; payouts · <%= lifecycle.events.length?lifecycle.label:'No confirmed events' %></summary>
+    <div class="st-tracker-head"><h4>CONFIRMED ACCOUNT HISTORY</h4><span class="st-chip <%= lifecycle.terminal?'is-off':'is-ok' %>"><%= lifecycle.label %><%= lifecycle.events.length?'':' · not confirmed' %></span></div>
+    <p class="st-note">Provider-confirmed records, separate from journal estimates.</p>
+    <div class="st-tracker-metrics">
+      <div><span>TIME TO PASS</span><strong><%= lifecycle.daysToPass===null?'Not recorded':lifecycle.daysToPass+' days' %></strong><small>From recorded evaluation start</small></div>
+      <div><span>TIME TO BLOWN / CLOSED</span><strong><%= lifecycle.daysToEnd===null?'Not recorded':lifecycle.daysToEnd+' days' %></strong><small>From funding, or evaluation start</small></div>
+      <div><span>TIME TO FIRST PAYOUT</span><strong><%= lifecycle.daysToPayout===null?'Not recorded':lifecycle.daysToPayout+' days' %></strong><small>From confirmed funding</small></div>
+      <div><span>PAYOUTS RECEIVED</span><strong><%= account.currency %> <%= lifecycle.payoutTotal.toFixed(2) %></strong><small><%= lifecycle.payoutCount %> payment<%= lifecycle.payoutCount===1?'':'s' %> · separate from trading P&amp;L</small></div>
+    </div>
+    <p class="st-note">Durations are inclusive calendar days. Record evaluation start before passing to measure time to pass. Funding must be confirmed before recording payouts.</p>
+    <% if(lifecycle.events.length){ %>
+      <details class="st-lifecycle-history">
+        <summary>VIEW PERMANENT HISTORY · <%= lifecycle.events.length %> record<%= lifecycle.events.length===1?'':'s' %></summary>
+        <ol>
+          <% lifecycle.events.forEach(event=>{ %>
+            <li>
+              <strong><%= event.date %> · <%= lifecycle.labels[event.kind] %><%= event.kind==='payout'?' · '+account.currency+' '+event.amount.toFixed(2):'' %></strong>
+              <% if(event.notes){ %><p class="st-note st-lifecycle-note"><%= event.notes %></p><% } %>
+              <small>Recorded <%= new Date(event.recordedAt).toISOString() %></small>
+              <% if(event.trackingSnapshot){ const snapshot=event.trackingSnapshot; %>
+                <details class="st-stats-info"><summary>Saved tracker rules</summary><p class="st-note"><%= snapshot.phase %> · <%= snapshot.mode %> · <%= snapshot.platform %> · start <%= snapshot.startDate %> · USD <%= snapshot.startingBalance.toFixed(2) %> balance / <%= snapshot.profitTarget.toFixed(2) %> target / <%= snapshot.drawdown.toFixed(2) %> drawdown.</p></details>
+              <% } %>
+            </li>
+          <% }) %>
+        </ol>
+      </details>
+    <% }else{ %><p class="st-note">No confirmed events yet. Changing account type or reaching an estimated target does not create historical records.</p><% } %>
+    <% if(canEdit&&lifecycle.actions.length){ %>
+      <form method="post" action="/accounts/account/<%= account._id %>/event" class="st-editor st-lifecycle-form" data-lifecycle-form>
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <input type="hidden" name="eventCount" value="<%= lifecycle.events.length %>">
+        <div class="st-grid">
+          <label><span>Confirmed event</span><select name="kind" data-lifecycle-kind required>
+            <option value="">Choose an event</option>
+            <% lifecycle.actions.forEach(kind=>{ %><option value="<%= kind %>"><%= actionLabels[kind] %></option><% }) %>
+          </select></label>
+          <label><span>Event date (UTC calendar date)</span><input type="date" name="date" max="<%= new Date().toISOString().slice(0,10) %>" required></label>
+          <label data-lifecycle-amount hidden><span>Payout received (<%= account.currency %>)</span><input type="number" name="amount" min="0.01" max="100000000" step="0.01" disabled></label>
+        </div>
+        <label class="st-lifecycle-notes"><span>Notes / provider reference (optional)</span><textarea name="notes" rows="2" maxlength="500"></textarea></label>
+        <p class="st-note">Funding turns off the old tracker; configure funded rules separately. Blown / Closed archives this attempt. Journal trades stay unchanged.</p>
+        <label class="inline-check"><input type="checkbox" name="confirmed" required><span>Verified with my provider. Permanent record: cannot be edited or deleted.</span></label>
+        <div class="st-actions"><span class="st-grow"></span><button type="button" class="textbutton" data-st-cancel>CANCEL</button><button type="submit" class="primary">RECORD CONFIRMED EVENT</button></div>
+      </form>
+    <% }else if(canEdit&&lifecycle.terminal){ %>
+      <p class="st-note">This attempt has ended and remains archived. Create a new profile for another attempt.</p>
+    <% } %>
+    </details>
+  <% } %>
+</section>

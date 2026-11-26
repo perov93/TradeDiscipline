@@ -1,0 +1,18 @@
+<section class="account-performance" aria-labelledby="accountPerformanceTitle">
+  <div class="analysis-chart-heading">
+    <div><h3 id="accountPerformanceTitle">TRADING ACCOUNT STATS</h3><p>Trade totals follow filters. Estimates cover the full tracker history, not the selected period.</p></div>
+  </div>
+  <div id="accountPerformance" class="account-performance-grid">
+    <% (user.tradingAccounts||[]).forEach(account=>{ %>
+      <article class="account-performance-card account-tracking-host" data-account-stats="<%= account._id %>" data-currency="<%= account.currency %>">
+        <header class="account-performance-head">
+          <button type="button" class="account-detail-trigger" data-account-open="<%= account._id %>" aria-haspopup="dialog" aria-controls="strategyTradesDialog"><%= account.name %><span>VIEW TRADES →</span></button>
+          <span class="tag"><%= account.currency %> · <%= account.type %><%= account.archived?' · Archived':'' %></span>
+        </header>
+        <p class="micro" data-account-period></p>
+        <%- include('account-lifecycle',{account,editable:false}) %>
+      </article>
+    <% }) %>
+    <p id="accountPerformanceEmpty" class="analysis-empty" hidden>No managed accounts match these account and currency filters. Add accounts in Settings or change the filters.</p>
+  </div>
+</section>

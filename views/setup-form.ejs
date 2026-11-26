@@ -55,6 +55,7 @@
   <div class="upload-preview" data-upload-preview hidden></div>
   <label>SCREEN RECORDINGS (OPTIONAL · UP TO <%= maxTradeVideos %> · MP4 OR WEBM · MAX <%= maxVideoBytes/1e9 %> GB EACH)<input type="file" name="videos" accept="video/mp4,video/webm" multiple data-video-input></label>
   <div class="upload-preview video-upload-preview" data-video-upload-preview hidden></div>
+  <div class="video-upload-status" data-video-upload-status hidden><span role="status"></span> <span data-upload-percent aria-hidden="true"></span><progress max="100" aria-label="Video upload progress"></progress></div>
   <p class="notice danger upload-error" role="alert" hidden></p>
   <button type="submit" class="primary<%= setup?' full':'' %>"><%= setup?'SAVE CHANGES':'SAVE EXAMPLE' %></button>
 </form>

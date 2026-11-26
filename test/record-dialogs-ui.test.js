@@ -18,12 +18,13 @@ function element(){
 function setup(autoOpen=false){
   const document=element();
   const dialog=element(),form=element(),name=element(),impact=element(),title=element(),confirm=element();
-  const editor=element(),input=element(),editButton=element();
+  const editor=element(),input=element(),editButton=element(),recordsDialog=element();
   editButton.dataset.editDialog='exampleEditor';
   editor.dataset.openOnLoad=String(autoOpen);
   editor.querySelector=()=>input;
   document.getElementById=id=>({setupDeleteDialog:dialog,setupDeleteTitle:title,exampleEditor:editor})[id];
-  document.querySelectorAll=selector=>selector==='[data-edit-dialog]'?[editButton]:[editor];
+  document.querySelectorAll=selector=>selector==='[data-edit-dialog]'?[editButton]:
+    selector.includes('#strategyTradesDialog')?[editor,recordsDialog]:[editor];
   dialog.querySelector=selector=>({
     '[data-setup-delete-name]':name,'[data-setup-delete-form]':form,'[data-delete-impact]':impact
   })[selector];
@@ -45,12 +46,25 @@ function setup(autoOpen=false){
     return record;
   };
   form.matches=()=>false;
-  return {document,dialog,form,name,impact,title,confirm,submit,original,event,editor,input,editButton};
+  return {document,dialog,form,name,impact,title,confirm,submit,original,event,editor,input,editButton,recordsDialog};
 }
 
+test('account and strategy records share Escape and backdrop dismissal',()=>{
+  const ui=setup();
+  ui.recordsDialog.showModal();
+  const escape={key:'Escape',preventDefault(){this.prevented=true}};
+  ui.recordsDialog.emit('keydown',escape);
+  assert.equal(escape.prevented,true);
+  assert.equal(ui.recordsDialog.open,false);
+  ui.recordsDialog.showModal();
+  ui.recordsDialog.emit('click',{target:{}});
+  assert.equal(ui.recordsDialog.open,true);
+  ui.recordsDialog.emit('click',{target:ui.recordsDialog});
+  assert.equal(ui.recordsDialog.open,false);
+});
 test('dynamic record deletions require confirmation, support cancellation, and submit the original form once',()=>{
   const ui=setup();
-  for(const kind of ['rule','trade','no-setup entry']){
+  for(const kind of ['rule','trade','no-setup entry','account selection']){
     const original=ui.original(kind),submitter={};
     original.action=`/${kind}/record/delete`;
     original.csrf='original-token';

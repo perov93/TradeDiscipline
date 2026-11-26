@@ -303,6 +303,7 @@ test('trade previews show account estimates, expandable notes, image previews an
   assert.equal(imageBindings[0].dataset.imageSrc,'/trades/trade-1/images/image-1');
   assert.equal(imageBindings[0].children[1].textContent,'⤢ ENLARGE');
   assert.equal(imageBindings[2].dataset.imageSrc,'https://s3.tradingview.com/snapshots/z/ZWvJ4X1B.png');
+  assert.ok(images.children[2].children.some(child=>child.className==='record-image-source'&&child.textContent==='TRADINGVIEW LINK'));
   const entry=selected.children.find(child=>child.id==='calendarDayList').children[1].children[1];
   const [summary,details]=entry.children;
   const [detailNotes,listActions]=details.children;

@@ -1,0 +1,18 @@
+<% /* Renders one ATM target row. Requires: target {contracts,takeProfitPoints,stopLossPoints,stopManagement}, index (number or '__INDEX__' placeholder for the JS clone template), presetKey (string unique per preset form, for radio id uniqueness). */ %>
+<div class="atm-target" data-atm-target data-preset-key="<%= presetKey %>">
+  <div class="atm-target-head">
+    <span data-atm-target-label>TARGET <%= typeof index==='number' ? index+1 : '' %></span>
+    <button type="button" class="textbutton danger-text" data-atm-remove-target>Remove</button>
+  </div>
+  <div class="form-row atm-target-fields">
+    <label>CONTRACTS<input name="targets[<%= index %>][contracts]" type="number" min="1" max="10000" step="1" value="<%= target.contracts %>" required></label>
+    <label>TAKE PROFIT (PTS)<input name="targets[<%= index %>][takeProfitPoints]" type="number" min="0" max="100000" step="any" value="<%= target.takeProfitPoints %>" required></label>
+    <label>STOP LOSS (PTS)<input name="targets[<%= index %>][stopLossPoints]" type="number" min="0.01" max="100000" step="any" value="<%= target.stopLossPoints %>" required></label>
+  </div>
+  <div class="atm-stop-management" role="group" aria-label="Stop management">
+    <% stopManagementOptions.forEach(key=>{ const radioId='sm-'+presetKey+'-'+index+'-'+key; %>
+      <input type="radio" id="<%= radioId %>" name="targets[<%= index %>][stopManagement]" value="<%= key %>" <%= target.stopManagement===key?'checked':'' %>>
+      <label for="<%= radioId %>"><%= stopManagementLabels[key] %></label>
+    <% }) %>
+  </div>
+</div>

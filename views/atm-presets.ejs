@@ -1,0 +1,72 @@
+<% const presets=user.atmSettings ? user.atmSettings.presets : []; %>
+<section class="st-card" id="st-atm">
+  <header class="st-card-head">
+    <div><h3>MNQ ATM PRESETS</h3><p>MNQ only · $2 per point per micro · risk is per account. Realized R uses combined P&amp;L ÷ (accounts traded × preset risk). Targets and stop management are reference settings, not assumed fills.</p></div>
+    <span class="tag"><%= presets.length %> SAVED</span>
+  </header>
+  <div class="atm-preset-list st-list">
+  <% presets.forEach(preset=>{
+    const metrics=presetMetrics(preset);
+    const presetKey=String(preset._id); %>
+    <details class="atm-preset st-item">
+      <summary class="atm-preset-summary">
+        <span class="atm-preset-summary-name st-item-main">
+          <strong><%= preset.name %></strong>
+          <small><%= preset.targets.length %> target<%= preset.targets.length===1?'':'s' %> · <%= metrics.quantity %> micro<%= metrics.quantity===1?'':'s' %><%= metrics.runningQuantity?' · '+metrics.runningQuantity+' running':'' %></small>
+        </span>
+        <span class="st-rr"><%= metrics.rewardToRisk===null?'—':metrics.rewardToRisk.toFixed(2)+'R' %></span>
+        <span class="atm-preset-summary-risk"><b>$<%= metrics.riskPerAccount.toFixed(2) %></b><small>risk / account</small></span>
+        <span class="st-edit atm-preset-edit">EDIT</span>
+      </summary>
+      <form method="post" action="/atm/preset" class="journal-form atm-preset-form st-editor" data-atm-preset-form>
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <input type="hidden" name="id" value="<%= preset._id %>">
+        <label class="st-name">PRESET NAME<input name="name" maxlength="80" value="<%= preset.name %>" required></label>
+        <div class="atm-metrics-row">
+          <div class="atm-metric"><span>RISK / ACCOUNT</span><strong>$<%= metrics.riskPerAccount.toFixed(2) %></strong></div>
+          <div class="atm-metric"><span>REWARD AT TARGETS</span><strong class="green">+$<%= metrics.rewardPerAccount.toFixed(2) %></strong></div>
+          <div class="atm-metric"><span>R:R</span><strong><%= metrics.rewardToRisk===null?'—':metrics.rewardToRisk.toFixed(2)+'R' %></strong></div>
+        </div>
+        <% if(metrics.runningQuantity){ %><p class="micro atm-limit-caption"><%= metrics.runningQuantity %> micro<%= metrics.runningQuantity===1?'':'s' %> running (not in reward)</p><% } %>
+        <div class="atm-targets" data-atm-targets>
+          <% preset.targets.forEach((target,index)=>{ %><%- include('atm-target-row',{target,index,presetKey}) %><% }) %>
+        </div>
+        <button type="button" class="outline st-add-target" data-atm-add-target>+ ADD TARGET</button>
+        <p class="st-note">A 0-point take profit marks a running / trailing target. It is left out of reward. Metrics update after you save.</p>
+        <div class="st-actions">
+          <button type="submit" form="atmPresetDelete-<%= presetKey %>" class="textbutton danger-text">DELETE PRESET</button>
+          <span class="st-grow"></span>
+          <button type="button" class="textbutton" data-st-cancel>CANCEL</button>
+          <button type="submit" class="primary">SAVE PRESET</button>
+        </div>
+      </form>
+      <form method="post" id="atmPresetDelete-<%= presetKey %>" action="/atm/preset/<%= preset._id %>/delete" class="atm-preset-delete" data-delete-kind="ATM preset" data-delete-name="<%= preset.name %>" hidden>
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+      </form>
+    </details>
+  <% }) %>
+    <details class="atm-preset st-item st-add">
+      <summary class="atm-preset-summary">
+        <span class="st-plus" aria-hidden="true">+</span>
+        <span class="atm-preset-summary-name st-item-main"><strong>Add ATM preset</strong></span>
+      </summary>
+      <form method="post" action="/atm/preset" class="journal-form atm-preset-form st-editor" data-atm-preset-form>
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <label class="st-name">PRESET NAME<input name="name" maxlength="80" placeholder="e.g. Normal ATR" required></label>
+        <div class="atm-targets" data-atm-targets>
+          <%- include('atm-target-row',{target:{contracts:1,takeProfitPoints:0,stopLossPoints:10,stopManagement:'stop'},index:0,presetKey:'new'}) %>
+        </div>
+        <button type="button" class="outline st-add-target" data-atm-add-target>+ ADD TARGET</button>
+        <p class="st-note">A 0-point take profit marks a running / trailing target. It is left out of reward.</p>
+        <div class="st-actions">
+          <span class="st-grow"></span>
+          <button type="button" class="textbutton" data-st-cancel>CANCEL</button>
+          <button type="submit" class="primary">ADD PRESET</button>
+        </div>
+      </form>
+    </details>
+  </div>
+  <template data-atm-target-template>
+    <%- include('atm-target-row',{target:{contracts:1,takeProfitPoints:0,stopLossPoints:10,stopManagement:'stop'},index:'__INDEX__',presetKey:'__PRESET__'}) %>
+  </template>
+</section>

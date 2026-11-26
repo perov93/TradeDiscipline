@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const ejs=require('ejs');
 const {recordReturnTo}=require('../lib/navigation');
+const {JOURNAL_NOTES_TEMPLATE}=require('../lib/journal-template');
 
 test('record navigation returns to a safe calendar URL and restores only a valid day',()=>{
   assert.equal(recordReturnTo({returnTo:'calendar',returnDate:'2024-02-29'}),'/?calendarDate=2024-02-29#calendar');
@@ -26,6 +27,44 @@ function recentTradesHtml(trades){
     timeKey:(date,timezone)=>new Intl.DateTimeFormat('en-GB',{timeZone:timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date)
   });
 }
+
+function journalCreateFormHtml(){
+  const template=fs.readFileSync(path.join(__dirname,'..','views','dashboard.ejs'),'utf8');
+  const preamble=template.slice(0,template.indexOf('<html lang='));
+  const marker=template.indexOf('<span>04 / TRADING JOURNAL');
+  const start=template.lastIndexOf('<section class="panel">',marker);
+  const form=template.slice(start,template.indexOf('</form>',start)+'</form>'.length)+'</section>';
+  return ejs.render(preamble+form,{
+    filename:path.join(__dirname,'..','views','dashboard.ejs'),
+    user:{timezone:'Europe/Sofia'},trades:[],todays:[],limits:{maxTrades:3,maxLosses:2},
+    losses:0,rules:[],active:[],checks:[],checklistCompleted:true,today:'2026-11-26',
+    sessionChoices:['auto'],maxTradeVideos:3,maxVideoBytes:1e9,csrf:'test-token',
+    journalNotesTemplate:JOURNAL_NOTES_TEMPLATE,
+    dayKey:(date,timezone)=>new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(date),
+    timeKey:(date,timezone)=>new Intl.DateTimeFormat('en-GB',{timeZone:timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date)
+  });
+}
+
+test('the Journal create-trade form pre-fills notes with the Analysis/Trade recap/Psychology template',()=>{
+  const html=journalCreateFormHtml();
+  assert.match(html,/<input type="date" name="tradeDate" max="2026-11-26">/);
+  const textarea=html.match(/<textarea name="notes"[^>]*>([\s\S]*?)<\/textarea>/)[1];
+  assert.equal(textarea,JOURNAL_NOTES_TEMPLATE);
+  assert.match(textarea,/^Analysis \(/);
+  assert.match(textarea,/Trade recap \(Entry, TP, SL/);
+  assert.match(textarea,/Psychology \(/);
+});
+
+test('recent journal dates and links use the selected date rather than when a historical trade was saved',()=>{
+  const html=recentTradesHtml([
+    {_id:'dated',createdAt:new Date('2026-11-20T12:00:00Z'),occurredAt:new Date('2026-11-10T12:00:00Z'),instrument:'Earlier trade',pnl:25,currency:'USD'},
+    {_id:'legacy',createdAt:new Date('2026-11-11T12:00:00Z'),instrument:'Later trade',pnl:10,currency:'USD'}
+  ]);
+  assert.ok(html.indexOf('Later trade')<html.indexOf('Earlier trade'));
+  assert.match(html,/calendarDate=2026-11-10#calendar/);
+  assert.doesNotMatch(html,/calendarDate=2026-11-20#calendar/);
+});
+
 
 test('recent journal trades display exactly the latest five with net/day totals and calendar links',()=>{
   const trade=(createdAt,pnl,extra={})=>({

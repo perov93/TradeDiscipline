@@ -39,6 +39,11 @@ const {
 const {
     recordReturnTo
 } = require('./lib/navigation');
+const {snapshotPreset,realizedR,presetMetrics,STOP_MANAGEMENT,STOP_MANAGEMENT_LABELS} = require('./lib/atm');
+const {JOURNAL_NOTES_TEMPLATE} = require('./lib/journal-template');
+const {resolveAccountSelection,tradeAccountLabel} = require('./lib/account-selection');
+const {accountTrackingFor,validDate} = require('./lib/account-tracking');
+const {accountLifecycleFor} = require('./lib/account-lifecycle');
 const {
     createMediaUpload,
     videoType
@@ -59,8 +64,15 @@ Object.assign(app.locals, {
     maxTradeImages,
     maxTradeVideos,
     maxImageBytes,
-    maxVideoBytes
+    maxVideoBytes,
+    presetMetrics,
+    stopManagementOptions: STOP_MANAGEMENT,
+    stopManagementLabels: STOP_MANAGEMENT_LABELS,
+    journalNotesTemplate: JOURNAL_NOTES_TEMPLATE
 });
+app.locals.tradeAccountLabel=tradeAccountLabel;
+app.locals.accountTrackingFor=accountTrackingFor;
+app.locals.accountLifecycleFor=accountLifecycleFor;
 const {
     receive: receiveTradeMedia,
     requestImages,
@@ -102,6 +114,7 @@ app.use(helmet({
             styleSrc: ["'self'"],
             styleSrcAttr: ["'unsafe-inline'"],
             imgSrc: ["'self'", "data:", "blob:", "https://*.tradingview.com", "https://*.tradingview-widget.com"],
+            mediaSrc: ["'self'", "blob:"],
             connectSrc: ["'self'", "https://*.tradingview.com", "https://*.tradingview-widget.com"],
             frameSrc: ["https://*.tradingview.com", "https://*.tradingview-widget.com"]
         }
@@ -109,7 +122,7 @@ app.use(helmet({
 }));
 app.use(express.static('public'));
 app.use(express.urlencoded({
-    extended: false,
+    extended: true,
     limit: '25kb'
 }));
 app.use(express.json({
@@ -243,6 +256,19 @@ function zonedTime(dateKeyValue, hour, minute, tz) {
     return new Date(result)
 }
 
+function parseTradeDate(value,tradeTime,tz,now=new Date()) {
+    if(typeof value!=='string'||!validDate(value)||value<'0100-01-01'||value>dayKey(now,tz)){
+        return {error:'Enter a valid trade date, no later than today.'};
+    }
+    const [hour,minute]=tradeTime.split(':').map(Number);
+    const date=zonedTime(value,hour,minute,tz);
+    if(dayKey(date,tz)!==value||timeKey(date,tz)!==tradeTime){
+        return {error:'That trade date and time do not exist in your timezone. Choose another time.'};
+    }
+    if(date>now)return {error:'Trade date and time cannot be in the future.'};
+    return {value:date};
+}
+
 function nextFuturesTradingTime(date) {
     const key = dayKey(date, 'America/New_York'),
         [year, month, day] = key.split('-').map(Number),
@@ -319,6 +345,8 @@ app.use('/settings', require('./routes/settings')({
     startOfNextDay
 }));
 app.use('/no-setup', require('./routes/no-setup')({NoSetup,auth,validId}));
+app.use('/atm', require('./routes/atm')({User,auth,validId}));
+app.use('/accounts', require('./routes/accounts')({User,auth,validId}));
 app.use('/check', require('./routes/checklist')({User,auth,stateFor}));
 app.use('/setups', require('./routes/setups')({
     SetupExample,auth,validId,receiveTradeImages,requestImages,requestVideos,discardRequestImages,
@@ -421,11 +449,15 @@ async function dashboard(req, res) {
     const active = rules.filter(r => r.active),
         checks = state.checks || [],
         checklistCompleted = isChecklistComplete(state, active.map(r => String(r._id)));
+    const accountEstimates=new Map((user.tradingAccounts||[]).map(account=>[String(account._id),accountTrackingFor(account,trades,now)]));
+    const accountLifecycles=new Map((user.tradingAccounts||[]).map(account=>[String(account._id),accountLifecycleFor(account,trades,now,accountEstimates.get(String(account._id)))]));
     res.render('dashboard', {
         user,
         state,
         rules,
         trades,
+        accountEstimates,
+        accountLifecycles,
         noSetupEntries,
         setupExamples,
         selectedSetup,
@@ -689,26 +721,56 @@ app.post('/trades', auth, receiveTradeImages, async (req, res, next) => {
             await discardRequestImages(req);
             return res.status(400).send('The selected file is not a supported MP4 or WebM video.')
         }
-        const user = await User.findById(req.session.user.id),
-            state = await stateFor(user),
+        const user = await User.findById(req.session.user.id);
+        if (!user) {
+            await discardRequestImages(req);
+            return res.sendStatus(401)
+        }
+        let occurredAt=null;
+        if(req.body.tradeDate!==undefined&&req.body.tradeDate!==''){
+            const parsed=parseTradeDate(req.body.tradeDate,tradeTime,user.timezone);
+            if(parsed.error){
+                await discardRequestImages(req);
+                return fail(req,parsed.error,'/#journal');
+            }
+            occurredAt=parsed.value;
+        }
+        const selection = req.body.accountsMode === undefined ? null : resolveAccountSelection(user, req.body);
+        if (selection?.error) {
+            await discardRequestImages(req);
+            return fail(req, selection.error, '/#journal')
+        }
+        let atm = null;
+        if (req.body.atmPreset) {
+            const preset = validId(req.body.atmPreset) && user.atmSettings.presets.id(req.body.atmPreset);
+            if (!preset || currency !== 'USD') {
+                await discardRequestImages(req);
+                return fail(req, 'Choose a valid MNQ ATM preset and USD currency.', '/#journal')
+            }
+            atm = snapshotPreset(preset);
+        }
+        const state = await stateFor(user),
             activeRuleIds = (await Rule.find({user:user._id,active:true}).select('_id').lean()).map(r=>String(r._id)),
             createdAt = new Date(),
             trade = await Trade.create({
                 user: user._id,
-                account,
-                accountCount,
-                session: resolveTradingSession(sessionChoice, createdAt),
+                account: selection?.accounts.length ? '' : account,
+                accountCount: selection?.accountCount || accountCount,
+                accounts: selection?.accounts || [],
+                session: resolveTradingSession(sessionChoice, occurredAt||createdAt),
                 checklistCompleted: isChecklistComplete(state, activeRuleIds),
                 planDeviationReason: followedPlan ? '' : planDeviationReason,
                 instrument: String(req.body.instrument || '').trim().slice(0, 40),
                 side: ['BUY', 'SELL'].includes(req.body.side) ? req.body.side : '',
                 strategy,
+                atm,
                 outcome,
                 emotion: ['calm', 'fomo', 'revenge', 'other'].includes(req.body.emotion) ? req.body.emotion : 'other',
                 notes: String(req.body.notes || '').slice(0, 3000),
                 pnl,
                 currency,
                 tradeTime,
+                occurredAt,
                 createdAt,
                 images,
                 videos,
@@ -822,6 +884,45 @@ app.post('/trades/:id/edit', auth, receiveTradeImages, async (req, res, next) =>
             await discardRequestImages(req);
             return res.sendStatus(404)
         }
+        let occurredAt,returnDate;
+        if(req.body.tradeDate!==undefined&&(req.body.tradeDate!==''||trade.occurredAt)){
+            const user=await User.findById(req.session.user.id);
+            if(!user){
+                await discardRequestImages(req);
+                return res.sendStatus(401);
+            }
+            const date=req.body.tradeDate===''?dayKey(trade.occurredAt,user.timezone):req.body.tradeDate;
+            const parsed=parseTradeDate(date,tradeTime,user.timezone);
+            if(parsed.error){
+                await discardRequestImages(req);
+                return fail(req,parsed.error,recordReturnTo(req.body));
+            }
+            occurredAt=parsed.value;
+            returnDate=date;
+        }
+        const selection = req.body.accountsMode === undefined ? null :
+            resolveAccountSelection(await User.findById(req.session.user.id), req.body, trade.accounts || []);
+        if (selection?.error) {
+            await discardRequestImages(req);
+            return fail(req, selection.error, recordReturnTo(req.body))
+        }
+        let atm = trade.atm;
+        if (req.body.atmPreset !== undefined && req.body.atmPreset !== 'keep') {
+            if (req.body.atmPreset === '') atm = null;
+            else {
+                const user = await User.findById(req.session.user.id),
+                    preset = validId(req.body.atmPreset) && user.atmSettings.presets.id(req.body.atmPreset);
+                if (!preset) {
+                    await discardRequestImages(req);
+                    return fail(req, 'Choose a valid MNQ ATM preset.', recordReturnTo(req.body))
+                }
+                atm = snapshotPreset(preset);
+            }
+        }
+        if (atm && currency !== 'USD') {
+            await discardRequestImages(req);
+            return fail(req, 'MNQ ATM presets require USD currency.', recordReturnTo(req.body))
+        }
         const previousImages = storedTradeImages(trade);
         const previousVideos = storedTradeVideos(trade);
         const requestedRemovals = req.body.removeImages === undefined ? [] :
@@ -840,16 +941,24 @@ app.post('/trades/:id/edit', auth, receiveTradeImages, async (req, res, next) =>
             await discardRequestImages(req);
             return fail(req, `A trade can have up to ${maxTradeVideos} videos. Remove a video before adding another.`, recordReturnTo(req.body))
         }
-        trade.account = account;
-        if (accountCount !== undefined) trade.accountCount = accountCount;
+        if (selection) {
+            trade.accounts = selection.accounts;
+            trade.account = selection.accounts.length ? '' : account;
+            trade.accountCount = selection.accountCount || accountCount || trade.accountCount;
+        } else if (!trade.accounts?.length) {
+            trade.account = account;
+            if (accountCount !== undefined) trade.accountCount = accountCount;
+        }
         if (sessionChoice !== undefined) trade.session = sessionChoice;
         trade.instrument = String(req.body.instrument || '').trim().slice(0, 40);
         trade.side = ['BUY', 'SELL'].includes(req.body.side) ? req.body.side : '';
         trade.strategy = strategy;
+        trade.atm = atm;
         trade.outcome = outcome;
         trade.pnl = pnl;
         trade.currency = currency;
         trade.tradeTime = tradeTime;
+        if(occurredAt!==undefined)trade.occurredAt=occurredAt;
         trade.emotion = ['calm', 'fomo', 'revenge', 'other'].includes(req.body.emotion) ? req.body.emotion : 'other';
         trade.followedPlan = followedPlan;
         trade.planDeviationReason = followedPlan === false ? planDeviationReason : '';
@@ -866,7 +975,7 @@ app.post('/trades/:id/edit', auth, receiveTradeImages, async (req, res, next) =>
         for (const image of removedImages) await removeStoredImage(image.id);
         const removedVideos = previousVideos.filter(video => removeVideoIds.has(video.id));
         for (const video of removedVideos) await removeStoredImage(video.id);
-        res.redirect(recordReturnTo(req.body))
+        res.redirect(recordReturnTo(returnDate?{...req.body,returnDate}:req.body))
     } catch (e) {
         if (!committed && (requestImages(req).length || requestVideos(req).length)) await discardRequestImages(req).catch(cleanupError => console.error('Unable to remove rejected trade uploads:', cleanupError));
         next(e)
@@ -939,12 +1048,12 @@ app.get('/export', auth, async (req, res, next) => {
     try {
         const [rows, user] = await Promise.all([
             Trade.find({user: req.session.user.id}).sort({createdAt: -1}).lean(),
-            User.findById(req.session.user.id).select('timezone').lean()
+            User.findById(req.session.user.id).select('timezone tradingAccounts').lean()
         ]);
         const quote = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-        res.type('text/csv').attachment('discipline-trades.csv').send(['Date,TradeTime,Account,AccountCount,ApproxPnlPerAccount,Session,ChecklistCompleted,Instrument,Side,Strategy,Outcome,PnL,Currency,Emotion,FollowedPlan,PlanDeviationReason,Notes', ...rows.map(t => {
+        res.type('text/csv').attachment('discipline-trades.csv').send(['Date,TradeTime,Account,AccountCount,ApproxPnlPerAccount,Session,ChecklistCompleted,Instrument,Side,Strategy,Outcome,PnL,Currency,Emotion,FollowedPlan,PlanDeviationReason,Notes,ATM,InitialRiskPerAccount,RealizedR,TradingAccountIds,RecordedAt', ...rows.map(t => {
             const accountCount = Math.max(1, Number(t.accountCount) || 1);
-            return [t.createdAt.toISOString(), t.tradeTime || timeKey(t.createdAt, user.timezone), t.account || '', accountCount, (Number(t.pnl) || 0) / accountCount, t.session || '', t.checklistCompleted ?? '', t.instrument, t.side, t.strategy, t.outcome, t.pnl, t.currency || 'USD', t.emotion, t.followedPlan, t.planDeviationReason || '', t.notes].map(quote).join(',')
+            return [(t.occurredAt??t.createdAt).toISOString(), t.tradeTime || timeKey(t.occurredAt??t.createdAt, user.timezone), tradeAccountLabel(t,user), accountCount, (Number(t.pnl) || 0) / accountCount, t.session || '', t.checklistCompleted ?? '', t.instrument, t.side, t.strategy, t.outcome, t.pnl, t.currency || 'USD', t.emotion, t.followedPlan, t.planDeviationReason || '', t.notes, t.atm?.name || '', t.atm?.riskPerAccount ?? '', (t.currency || 'USD') === 'USD' ? realizedR(t.pnl, accountCount, t.atm) : null, (t.accounts||[]).map(account=>String(account.accountId)).join(';'), t.createdAt.toISOString()].map(quote).join(',')
         })].join('\r\n'))
     } catch (e) {
         next(e)

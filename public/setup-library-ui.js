@@ -65,7 +65,7 @@ document.querySelectorAll('[data-edit-dialog]').forEach(button=>{
     openRecordEditor(dialog);
   });
 });
-document.querySelectorAll('[data-record-editor], #ruleDialog, #tradeDialog').forEach(dialog=>{
+document.querySelectorAll('[data-record-editor], #ruleDialog, #tradeDialog, #strategyTradesDialog').forEach(dialog=>{
   dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close()});
   dialog.addEventListener('keydown',event=>{
     if(event.key==='Escape'){

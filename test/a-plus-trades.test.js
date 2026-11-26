@@ -66,28 +66,33 @@ test('legacy trades are unmarked and separate examples do not acquire a journal 
 
 test('trade editor restores A+ state and returns to the originating section',()=>{
   const source=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
-  const block=source.slice(source.indexOf('function editTrade(id,'),source.indexOf("document.querySelectorAll('.trade-edit-trigger')"));
-  const fields=Object.fromEntries(['account','accountCount','session','tradeTime','instrument','side','outcome','pnl','currency','strategy','emotion','isAPlus','followedPlan','planDeviationReason','notes','tradingViewUrl'].map(key=>[key,{value:'',checked:false,focus(){}}]));
+  const block=source.slice(source.indexOf('function editTrade(id,'),source.indexOf('function editNoSetup('));
+  const fields=Object.fromEntries(['account','accountCount','session','tradeTime','tradeDate','instrument','side','outcome','pnl','currency','strategy','emotion','isAPlus','followedPlan','planDeviationReason','notes','tradingViewUrl'].map(key=>[key,{value:'',checked:false,focus(){}}]));
   const elements={
     tradeReturnTo:{},tradeReturnDate:{},tradeChecklistStatus:{},tradeEditDate:{},
-    tradeExistingImage:{replaceChildren(){}}
+    tradeExistingImage:{replaceChildren(){}},tradeExistingVideo:{replaceChildren(){}}
   };
   const input={value:''},error={hidden:false};
-  const editor={updateTradingViewPreview(){},clearImagePreview(){},querySelector:selector=>selector==='[data-image-input]'?input:error};
+  let restoredAccounts;
+  const editor={dispatchEvent(event){restoredAccounts=event.detail.accounts},updateTradingViewPreview(){},clearImagePreview(){},clearVideoPreview(){},querySelector:selector=>selector==='[data-image-input]'||selector==='[data-video-input]'?input:error};
   const records=new Map([
-    ['marked',{id:'marked',date:'2026-11-17',outcome:'WIN',isAPlus:true,images:[]}],
+    ['marked',{id:'marked',date:'2026-11-17',outcome:'WIN',isAPlus:true,images:[],accounts:[{accountId:'account',name:'Apex'}]}],
     ['legacy',{id:'legacy',date:'2026-11-16',outcome:'LOSS',images:[]}]
   ]);
   const context={tradeFields:fields,tradeEditor:editor,tradesById:records,selectedCalendarDate:'2026-11-15',
     document:{getElementById:id=>elements[id]},tradeDialog:{showModal(){}},
+    CustomEvent:class{constructor(type,options){this.detail=options.detail}},
     updateOutcomePnlWarning(){},updatePlanDeviation(){}};
   vm.runInNewContext(block,context);
   context.editTrade('marked','setups');
   assert.equal(fields.isAPlus.checked,true);
+  assert.deepEqual(restoredAccounts,records.get('marked').accounts);
   assert.equal(elements.tradeReturnTo.value,'setups');
   assert.equal(elements.tradeReturnDate.value,'2026-11-17');
+  assert.equal(fields.tradeDate.value,'2026-11-17');
   context.editTrade('legacy');
   assert.equal(fields.isAPlus.checked,false);
+  assert.equal(fields.tradeDate.value,'2026-11-16');
   assert.equal(elements.tradeReturnTo.value,'calendar');
   assert.equal(elements.tradeReturnDate.value,'2026-11-15');
 });

@@ -1,0 +1,33 @@
+<% const profiles=user.tradingAccounts||[], selections=user.accountSelections||[];
+   const managed=!editing&&profiles.some(account=>!account.archived); %>
+<div data-account-selector>
+  <label>ACCOUNT RECORD
+    <select name="accountsMode" data-accounts-mode>
+      <option value="managed" <%= managed?'selected':'' %>>Select trading accounts</option>
+      <option value="legacy" <%= managed?'':'selected' %>>Legacy / unassigned group</option>
+    </select>
+  </label>
+  <div data-managed-accounts <%= managed?'':'hidden' %>>
+    <label>SAVED SELECTION (OPTIONAL)
+      <select data-account-selection>
+        <option value="">Choose a saved selection</option>
+        <% selections.forEach(selection=>{ %>
+          <option value="<%= selection._id %>" data-account-ids="<%= JSON.stringify(selection.accountIds.map(String)) %>"><%= selection.name %></option>
+        <% }) %>
+      </select>
+    </label>
+    <label>TRADING ACCOUNTS
+      <select name="accountIds" multiple size="5" data-account-ids <%= managed?'required':'' %>>
+        <% profiles.forEach(account=>{ %>
+          <option value="<%= account._id %>" data-currency="<%= account.currency %>" data-archived="<%= account.archived?'true':'false' %>" <%= account.archived?'disabled':'' %>><%= account.name %> · <%= account.currency %><%= account.archived?' · archived':'' %></option>
+        <% }) %>
+      </select>
+    </label>
+    <p class="micro">Select each account that participated. One copied decision remains one trade. <a href="#settings" data-tab-target="settings">Manage accounts in Settings</a>.</p>
+    <p class="notice warning" data-account-error role="alert" hidden></p>
+  </div>
+  <div data-legacy-account <%= managed?'hidden':'' %>>
+    <label>TRADING ACCOUNT<input name="account" <%- editing?'id="tradeAccount"':'' %> maxlength="80" placeholder="e.g. Personal, FTMO 100K"></label>
+  </div>
+  <label>ACCOUNTS TRADED<input name="accountCount" <%- editing?'id="tradeAccountCount"':'' %> type="number" min="1" max="100" step="1" value="<%= editing?1:5 %>" <%= managed?'readonly':'' %> required></label>
+</div>

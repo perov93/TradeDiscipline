@@ -1,0 +1,25 @@
+<% const config=account&&account.tracking, enabled=Boolean(config&&config.enabled), ready=typeof accountTrackingFor==='function'; %>
+<input type="hidden" name="trackingPresent" value="1" <%= ready?'':'disabled' %>>
+<label class="inline-check st-tracking-toggle"><input type="checkbox" name="trackingEnabled" <%= enabled?'checked':'' %> <%= ready?'':'disabled' %> data-tracking-enabled data-tracking-ready="<%= ready %>" data-tracking-ended="<%= typeof accountLifecycleFor==='function'&&account?accountLifecycleFor(account).terminal:false %>"> ENABLE APEX JOURNAL TRACKER</label>
+<p class="st-note" data-tracking-availability><%= ready?'Available for USD evaluation and funded accounts. Estimates do not confirm passing, failure, funding or payouts.':'Restart the app server to enable saving account tracking.' %></p>
+<fieldset class="st-tracker-fields" data-tracking-controls <%= enabled&&ready?'':'disabled' %>>
+  <legend>APEX ACCOUNT RULES</legend>
+  <div class="st-grid">
+    <label><span>Drawdown mode</span><select name="trackingMode" required>
+      <option value="" <%= config?'':'selected' %> disabled>Choose a mode</option>
+      <option value="eod" <%= config&&config.mode==='eod'?'selected':'' %>>EOD trailing</option>
+      <option value="intraday" <%= config&&config.mode==='intraday'?'selected':'' %>>Intraday trailing</option>
+    </select></label>
+    <label><span>Platform</span><select name="trackingPlatform" required>
+      <option value="" <%= config?'':'selected' %> disabled>Choose a platform</option>
+      <% [['wealthcharts','WealthCharts'],['tradovate','Tradovate'],['rithmic','Rithmic']].forEach(([value,label])=>{ %><option value="<%= value %>" <%= config&&config.platform===value?'selected':'' %>><%= label %></option><% }) %>
+    </select></label>
+    <label><span>Start session date (Eastern time)</span><input type="date" name="trackingStartDate" value="<%= config?config.startDate:'' %>" required></label>
+    <label><span>Starting balance (USD)</span><input type="number" name="trackingStartingBalance" min="0.01" max="100000000" step="0.01" value="<%= config?config.startingBalance:50000 %>" required></label>
+    <label><span>Evaluation profit target (USD)</span><input type="number" name="trackingProfitTarget" min="0.01" max="100000000" step="0.01" value="<%= config?config.profitTarget:3000 %>" required></label>
+    <label><span>Trailing drawdown (USD)</span><input type="number" name="trackingDrawdown" min="0.01" max="100000000" step="0.01" value="<%= config?config.drawdown:2000 %>" required></label>
+  </div>
+  <p class="st-note">The account Type determines the tracker phase when saved. Funded accounts have no evaluation profit target; their threshold caps at starting balance + $100. WealthCharts/Rithmic evaluations cap at the target balance; Tradovate evaluations keep trailing.</p>
+  <p class="st-note">EOD uses 4:59:59 PM ET closing balances for the next session, with intraday enforcement. Journal estimates use save timestamps and a 5:00 PM ET session boundary, not your account timezone. Intraday estimates cannot include unrecorded unrealized peaks or breaches.</p>
+  <p class="st-note">Changing rules or the start date recalculates estimates. Changing phase requires a later start session date and the new phase's starting balance. Use a new account to retain each evaluation attempt or funded phase. Turning tracking off retains its configuration and never changes journal entries.</p>
+</fieldset>

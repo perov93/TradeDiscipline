@@ -12,6 +12,7 @@ const {
   applyPendingSettings,TIMEZONES,CURRENCIES
 }=require('../lib/settings');
 const {SESSION_CHOICES}=require('../lib/market-sessions');
+const {presetMetrics,STOP_MANAGEMENT,STOP_MANAGEMENT_LABELS}=require('../lib/atm');
 const settingsRoutes=require('../routes/settings');
 const body=overrides=>({
   name:'Test Trader',timezone:'Europe/Sofia',maxTrades:'5',maxLosses:'3',cooldownMinutes:'20',
@@ -154,7 +155,9 @@ test('dashboard renders saved settings, hidden widgets and existing accounts',()
     availableAtLabel:null,availableAtBulgariaLabel:null,availableAtNyLabel:null,
     nySession:{phase:'Waiting',milestone:'Next',schedule:[]},
     active:[],checks:[],checklistCompleted:false,today:'2026-11-10',dayKey:()=> '2026-11-10',timeKey:()=> '12:34',limits:user.limits,
-    maxTradeImages:10,maxTradeVideos:3,maxImageBytes:5*1024*1024,maxVideoBytes:1e9
+    maxTradeImages:10,maxTradeVideos:3,maxImageBytes:5*1024*1024,maxVideoBytes:1e9,
+    presetMetrics,stopManagementOptions:STOP_MANAGEMENT,stopManagementLabels:STOP_MANAGEMENT_LABELS,
+    journalNotesTemplate:'Template text'
   };
   const template=fs.readFileSync(path.join(__dirname,'..','views','dashboard.ejs'),'utf8');
   let html=ejs.render(template,locals);
@@ -165,9 +168,17 @@ test('dashboard renders saved settings, hidden widgets and existing accounts',()
   assert.match(withSetup,/<dialog id="setupEditDialog1" class="rule-dialog trade-dialog"/);
   assert.match(withSetup,/data-edit-dialog="setupEditDialog1"/);
   assert.match(withSetup,/SAVED EXAMPLE/);
-  const marked={_id:'2',createdAt:new Date('2026-11-10T10:00:00Z'),instrument:'ES',outcome:'WIN',currency:'USD',pnl:20,isAPlus:true,notes:'<script>',tradingViewId:'AbCd1234',images:[{id:'00000000-0000-0000-0000-000000000000'}],videos:[{id:'10000000-0000-0000-0000-000000000001',mime:'video/webm'}]};
+  const marked={_id:'2',createdAt:new Date('2026-11-10T10:00:00Z'),occurredAt:new Date('2026-11-09T14:00:00Z'),instrument:'ES',outcome:'WIN',currency:'USD',pnl:20,isAPlus:true,notes:'<script>',tradingViewId:'AbCd1234',images:[{id:'00000000-0000-0000-0000-000000000000'}],videos:[{id:'10000000-0000-0000-0000-000000000001',mime:'video/webm'}]};
   const unmarked={...marked,_id:'3',instrument:'Unmarked',isAPlus:false};
   const library=ejs.render(template,{...locals,trades:[marked,unmarked],setupExamples:[{_id:'1',title:'Example',createdAt:new Date('2026-11-10T09:30:00Z'),outcome:'WIN',currency:'USD',pnl:10,tradeTime:'09:30',session:'New York',accountCount:1,followedPlan:true,images:[]}]});
+  const dataTail=library.slice(library.lastIndexOf('</main>')+'</main>'.length);
+  const tradeData=[...dataTail.matchAll(/<script id="trade-data" type="application\/json">([\s\S]*?)<\/script>/g)];
+  assert.equal(tradeData.length,1);
+  assert.deepEqual(JSON.parse(tradeData[0][1]).map(trade=>trade.id),['2','3']);
+  assert.equal(JSON.parse(tradeData[0][1])[0].createdAt,'2026-11-09T14:00:00.000Z');
+  const visibleTail=dataTail.replace(/<script\b[^>]*type="application\/json"[^>]*>[\s\S]*?<\/script>/g,'')
+    .replace(/<\/body>\s*<\/html>\s*$/,'').trim();
+  assert.equal(visibleTail,'','Journal data must remain inside non-rendered JSON scripts, not visible after the footer.');
   const librarySection=library.slice(library.indexOf('id="setups"'),library.indexOf('<dialog id="tradeDialog"'));
   assert.match(librarySection,/JOURNAL TRADE/);
   assert.match(librarySection,/setup-record-outcome-win">WIN<\/span>/);
@@ -214,12 +225,13 @@ test('dashboard renders saved settings, hidden widgets and existing accounts',()
   locals.checklistCompleted=true;
   html=ejs.render(template,locals);
   assert.match(html,/Stay patient and follow the plan\./);
-  assert.match(html,/YOUR DASHBOARD MESSAGE/);
+  assert.match(html,/Your dashboard message/);
   user.preferences.showMotivationalMessage=false;
   html=ejs.render(template,locals);
   assert.ok(!html.includes('<aside class="motivation-panel"'));
   assert.match(html,/name="motivationalMessage"[^>]*>Stay patient and follow the plan\./);
-  assert.match(html,/name="showMotivationalMessage"\s*> SHOW MOTIVATIONAL MESSAGE ON DASHBOARD/);
+  assert.match(html,/name="showMotivationalMessage"\s*>/);
+  assert.match(html,/Show motivational message on dashboard<\/em>/);
   user.preferences.showMotivationalMessage=true;
   assert.ok(!html.includes('No completed checklist is recorded today'));
   assert.match(html,/id="journalFollowedPlan" checked/);

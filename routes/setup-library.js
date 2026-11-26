@@ -53,7 +53,9 @@ module.exports=function setupLibraryRoutes({SetupExample,Trade,User,auth,dayKey,
       if(outcome!=='all')common.outcome=outcome;
       if(search){
         const match={$regex:escapeRegex(search),$options:'i'};
-        common.$or=['instrument','strategy','notes','account','title'].map(field=>({[field]:match}));
+        common.$or=['instrument','strategy','notes','account','title','accounts.name'].map(field=>({[field]:match}));
+        const matchingIds=(user.tradingAccounts||[]).filter(account=>new RegExp(escapeRegex(search),'i').test(account.name)).map(account=>account._id);
+        if(matchingIds.length)common.$or.push({'accounts.accountId':{$in:matchingIds}});
       }
       const exampleQuery={...common};
       const tradeQuery={...common,isAPlus:true};

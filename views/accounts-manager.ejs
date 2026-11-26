@@ -1,0 +1,133 @@
+<%
+  const profiles=user.tradingAccounts||[], selections=user.accountSelections||[];
+  const activeProfiles=profiles.filter(account=>!account.archived);
+  const sortedProfiles=[...activeProfiles,...profiles.filter(account=>account.archived)];
+  const accInitials=name=>{
+    const clean=String(name).replace(/[^A-Za-z0-9 ]/g,'').trim();
+    const num=clean.match(/0*(\d{1,2})$/);
+    if(num&&clean.length>num[0].length)return (clean[0]+num[1]).toUpperCase();
+    return clean.split(/\s+/).filter(Boolean).map(word=>word[0]).join('').slice(0,2).toUpperCase()||'?';
+  };
+  const accType=type=>type.charAt(0).toUpperCase()+type.slice(1);
+  const findAccount=id=>profiles.find(item=>String(item._id)===String(id));
+%>
+<section class="st-card" id="st-accounts">
+  <header class="st-card-head">
+    <div><h3>TRADING ACCOUNTS</h3><p>Journal-linked stats and records. Discipline limits stay shared across accounts.</p></div>
+    <span class="tag"><%= activeProfiles.length %> ACTIVE<%= profiles.length>activeProfiles.length?' · '+(profiles.length-activeProfiles.length)+' ARCHIVED':'' %></span>
+  </header>
+  <div class="st-list">
+  <% [...sortedProfiles,null].forEach(account=>{ %>
+    <details class="st-item<%= account?(account.archived?' is-archived':''):' st-add' %>">
+      <summary>
+        <% if(account){ %>
+          <span class="st-av"><%= accInitials(account.name) %></span>
+          <span class="st-item-main"><button type="button" class="st-account-open" data-account-open="<%= account._id %>" aria-haspopup="dialog" aria-controls="strategyTradesDialog" aria-label="Open records for <%= account.name %>"><%= account.name %></button><small><%= accType(account.type) %><%= account.tracking&&account.tracking.enabled?' · Journal tracker enabled':'' %></small></span>
+          <span class="st-pill"><%= account.currency %></span>
+          <span class="st-chip <%= account.archived?'is-off':'is-ok' %>"><%= account.archived?'Archived':'Active' %><%= typeof accountLifecycleFor==='function'&&account.lifecycleEvents&&account.lifecycleEvents.length?' · '+accountLifecycleFor(account).label:'' %></span>
+          <button type="button" class="outline st-btn st-journal-tracker" data-account-tracker-open aria-controls="accountJournal-<%= account._id %>" aria-label="Journal tracker for <%= account.name %>">JOURNAL TRACKER</button>
+          <button type="button" class="outline st-btn st-view-trades" data-account-open="<%= account._id %>" aria-haspopup="dialog" aria-controls="strategyTradesDialog" aria-label="View trades for <%= account.name %>">VIEW TRADES</button>
+          <span class="st-edit">DETAILS</span>
+        <% }else{ %>
+          <span class="st-plus" aria-hidden="true">+</span>
+          <span class="st-item-main"><strong>Add trading account</strong></span>
+        <% } %>
+      </summary>
+      <% if(account){ %><div id="accountJournal-<%= account._id %>"><%- include('account-lifecycle',{account,editable:true}) %></div><% } %>
+      <% if(account){ %><details class="st-account-settings"><summary>Account &amp; tracker settings</summary><% } %>
+      <form method="post" action="/accounts/account" class="st-editor">
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <% if(account){ %><input type="hidden" name="id" value="<%= account._id %>"><% } %>
+        <div class="st-grid">
+          <label><span>Name</span><input name="name" maxlength="80" value="<%= account?account.name:'' %>" placeholder="Apex 03" required></label>
+          <label><span>Type</span><select name="type">
+            <% ['evaluation','funded','personal','demo'].forEach(type=>{ %><option value="<%= type %>" <%= account&&account.type===type?'selected':'' %> <%= account&&account.lifecycleEvents&&account.lifecycleEvents.length&&account.type!==type?'disabled':'' %>><%= accType(type) %></option><% }) %>
+          </select></label>
+          <% if(account){ %>
+            <label><span>Currency</span>
+              <span class="st-locked" title="Currency cannot be changed after creation"><input name="currency" value="<%= account.currency %>" readonly><em>LOCKED</em></span>
+            </label>
+          <% }else{ %>
+            <label><span>Currency</span><input name="currency" maxlength="3" minlength="3" pattern="[A-Za-z]{3}" value="<%= preferences.defaultCurrency %>" autocomplete="off" required></label>
+          <% } %>
+        </div>
+        <div class="st-inline-field">
+          <span>Status</span>
+          <div class="st-seg" role="radiogroup" aria-label="Account status">
+            <label><input type="radio" name="status" value="active" <%= !account||!account.archived?'checked':'' %> <%= account&&typeof accountLifecycleFor==='function'&&accountLifecycleFor(account).terminal?'disabled':'' %>><span>Active</span></label>
+            <label><input type="radio" name="status" value="archived" <%= account&&account.archived?'checked':'' %>><span>Archived</span></label>
+          </div>
+        </div>
+        <p class="st-note"><%= account?'Archiving keeps history and hides the account from new selections. Record official outcomes under History & payouts.':'Currency cannot be changed after the account is created.' %></p>
+        <%- include('account-tracking-form',{account}) %>
+        <div class="st-actions">
+          <span class="st-grow"></span>
+          <button type="button" class="textbutton" data-st-cancel>CANCEL</button>
+          <button type="submit" class="primary"><%= account?'SAVE ACCOUNT':'ADD ACCOUNT' %></button>
+        </div>
+      </form>
+      <% if(account){ %></details><% } %>
+    </details>
+  <% }) %>
+  </div>
+</section>
+<section class="st-card" id="st-selections">
+  <header class="st-card-head">
+    <div><h3>SAVED ACCOUNT SELECTIONS</h3><p>Copier groups for quick selection. Changing a group never changes trades you already recorded. One currency per group.</p></div>
+    <span class="tag"><%= selections.length %> SAVED</span>
+  </header>
+  <div class="st-list">
+  <% [...selections,null].forEach(selection=>{
+       const members=selection?selection.accountIds.map(findAccount):[];
+       const known=members.filter(Boolean);
+       const dropped=selection?selection.accountIds.length-members.filter(account=>account&&!account.archived).length:0;
+       const groupCurrency=known.length?known[0].currency:''; %>
+    <details class="st-item<%= selection?'':' st-add' %>">
+      <summary>
+        <% if(selection){ %>
+          <span class="st-av-stack" aria-hidden="true">
+            <% known.slice(0,4).forEach(account=>{ %><span class="st-av st-av-sm" title="<%= account.name %>"><%= accInitials(account.name) %></span><% }) %>
+          </span>
+          <span class="st-item-main"><strong><%= selection.name %></strong><small><%= members.map(account=>account?account.name:'Unavailable account').join(', ') %></small></span>
+          <% if(groupCurrency){ %><span class="st-pill"><%= groupCurrency %></span><% } %>
+          <span class="st-count"><%= selection.accountIds.length %> account<%= selection.accountIds.length===1?'':'s' %></span>
+          <span class="st-edit">EDIT</span>
+          <button type="submit" form="deleteAccountSelection-<%= selection._id %>" class="textbutton danger-text" aria-label="Delete saved selection <%= selection.name %>">DELETE</button>
+        <% }else{ %>
+          <span class="st-plus" aria-hidden="true">+</span>
+          <span class="st-item-main"><strong>Add saved selection</strong></span>
+        <% } %>
+      </summary>
+      <form method="post" action="/accounts/selection" class="st-editor" data-st-selection>
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <% if(selection){ %><input type="hidden" name="id" value="<%= selection._id %>"><% } %>
+        <label class="st-name"><span>Name</span><input name="name" maxlength="80" value="<%= selection?selection.name:'' %>" placeholder="Apex ×2" required></label>
+        <div class="st-pick-head"><span>Active accounts</span><span class="st-pick-count" data-st-pick-count role="status"></span></div>
+        <% if(!activeProfiles.length){ %><p class="st-note">Add an active trading account first.</p><% } %>
+        <div class="st-pick">
+          <% activeProfiles.forEach(account=>{ %>
+            <label class="st-pick-card" data-currency="<%= account.currency %>">
+              <input type="checkbox" name="accountIds" value="<%= account._id %>" <%= selection&&selection.accountIds.some(id=>String(id)===String(account._id))?'checked':'' %>>
+              <span class="st-av st-av-sm" aria-hidden="true"><%= accInitials(account.name) %></span>
+              <span class="st-pick-text"><strong><%= account.name %></strong><small><%= accType(account.type) %> · <%= account.currency %></small></span>
+              <span class="st-tick" aria-hidden="true"></span>
+            </label>
+          <% }) %>
+        </div>
+        <p class="st-note" data-st-pick-hint role="status">Pick at least one account. A group must use one currency.</p>
+        <% if(dropped>0){ %><p class="st-note st-warn"><%= dropped %> archived or unavailable account<%= dropped===1?' is':'s are' %> in this group and will be removed when you save.</p><% } %>
+        <div class="st-actions">
+          <span class="st-grow"></span>
+          <button type="button" class="textbutton" data-st-cancel>CANCEL</button>
+          <button type="submit" class="primary"><%= selection?'SAVE SELECTION':'ADD SELECTION' %></button>
+        </div>
+      </form>
+      <% if(selection){ %>
+        <form method="post" id="deleteAccountSelection-<%= selection._id %>" action="/accounts/selection/<%= selection._id %>/delete" data-delete-kind="account selection" data-delete-name="<%= selection.name %>" hidden>
+          <input type="hidden" name="_csrf" value="<%= csrf %>">
+        </form>
+      <% } %>
+    </details>
+  <% }) %>
+  </div>
+</section>

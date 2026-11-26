@@ -1,0 +1,157 @@
+<section class="dashboard-tabpanel" id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+  <%
+    const pending=user.pendingSettings, editable=pending||user;
+    const stDisabled=settingsReady?'':'disabled';
+    const stNav=[['st-profile','Profile'],['st-motivation','Motivation'],['st-discipline','Discipline'],['st-regional','Regional & journal'],['st-dashboard','Dashboard'],['st-calendar','Calendar'],['st-accounts','Trading accounts'],['st-selections','Account selections'],['st-atm','ATM presets'],['st-security','Security'],['st-data','Rules & data']];
+  %>
+  <header class="st-head">
+    <div class="eyebrow">YOUR SETTINGS · PRIVATE TO YOUR ACCOUNT</div>
+    <h2>SETTINGS</h2>
+    <p class="muted small">Changes affect only your account. Existing trade currencies and dates are never rewritten.</p>
+  </header>
+  <% if(!settingsReady){ %><p class="notice warning">Restart the app server to enable saving settings. Your existing data is unchanged.</p><% } %>
+  <% if(pending){ %>
+    <p class="notice warning">Pending discipline and timezone changes take effect at <%= new Intl.DateTimeFormat('en-GB',{timeZone:user.timezone,dateStyle:'medium',timeStyle:'short'}).format(pending.effectiveAt) %> (<%= user.timezone %>). Until then: <%= user.limits.maxTrades %> trades, <%= user.limits.maxLosses %> losses, <%= user.limits.cooldownMinutes %> minute cooldown. Saving the current active values cancels pending changes.</p>
+  <% } %>
+  <div class="st-layout">
+    <nav class="st-nav" aria-label="Settings sections">
+      <% stNav.forEach(([id,label],index)=>{ %><button type="button" data-st-jump="<%= id %>" aria-controls="<%= id %>" <%- index===0?'aria-current="location"':'' %> class="<%= index===0?'is-on':'' %>"><%= label %></button><% }) %>
+    </nav>
+    <div class="st-main">
+      <form method="post" action="/settings" class="st-form settings-form" data-st-form>
+        <input type="hidden" name="_csrf" value="<%= csrf %>">
+        <section class="st-card" id="st-profile">
+          <header class="st-card-head"><div><h3>PROFILE</h3><p>How your name appears in the app.</p></div></header>
+          <fieldset class="st-fields" <%= stDisabled %>>
+            <div class="st-row">
+              <div class="st-label"><label for="stName">Display name</label><small>Signed in as <%= user.email %>. Your login email is not changed here.</small></div>
+              <div class="st-ctrl"><input id="stName" name="name" value="<%= user.name %>" minlength="2" maxlength="80" autocomplete="name" required></div>
+            </div>
+          </fieldset>
+        </section>
+        <section class="st-card" id="st-motivation">
+          <header class="st-card-head"><div><h3>PERSONAL MOTIVATION</h3><p>A private reminder on your Trade tab.</p></div></header>
+          <fieldset class="st-fields" <%= stDisabled %>>
+            <div class="st-row st-row-stack">
+              <div class="st-label"><label for="stMotivation">Your dashboard message</label><small>Only you can see this. Clearing it restores the starter reminder.</small></div>
+              <div class="st-ctrl"><textarea id="stMotivation" name="motivationalMessage" maxlength="500" rows="3" placeholder="Write a reminder that helps you stay focused and disciplined."><%= preferences.motivationalMessage %></textarea></div>
+            </div>
+            <div class="st-row">
+              <div class="st-label"><span>Show on dashboard</span><small>Hiding it keeps your text saved.</small></div>
+              <div class="st-ctrl"><label class="st-switch"><input type="checkbox" name="showMotivationalMessage" <%= preferences.showMotivationalMessage?'checked':'' %>><span aria-hidden="true"></span><em class="visually-hidden">Show motivational message on dashboard</em></label></div>
+            </div>
+          </fieldset>
+        </section>
+        <section class="st-card" id="st-discipline">
+          <header class="st-card-head"><div><h3>DISCIPLINE</h3><p>Daily limits that lock trading. Changes start at the next midnight in your account timezone.</p></div></header>
+          <fieldset class="st-fields" <%= stDisabled %>>
+            <div class="st-row">
+              <div class="st-label"><label for="stMaxTrades">Max trades per day</label></div>
+              <div class="st-ctrl st-ctrl-num"><div class="st-unit"><input id="stMaxTrades" type="number" name="maxTrades" value="<%= editable.limits.maxTrades %>" min="1" max="100" step="1" required><em>trades</em></div></div>
+            </div>
+            <div class="st-row">
+              <div class="st-label"><label for="stMaxLosses">Max losses per day</label><small>Reaching it locks trading for the day.</small></div>
+              <div class="st-ctrl st-ctrl-num"><div class="st-unit"><input id="stMaxLosses" type="number" name="maxLosses" value="<%= editable.limits.maxLosses %>" min="1" max="100" step="1" required><em>losses</em></div></div>
+            </div>
+            <div class="st-row">
+              <div class="st-label"><label for="stCooldown">Cooldown after a loss</label></div>
+              <div class="st-ctrl st-ctrl-num"><div class="st-unit"><input id="stCooldown" type="number" name="cooldownMinutes" value="<%= editable.limits.cooldownMinutes %>" min="1" max="240" step="1" required><em>min</em></div></div>
+            </div>
+            <p class="st-note">Saving never clears today's emergency stop or an active cooldown. Zero / unlimited limits are not supported.</p>
+          </fieldset>
+        </section>
+        <section class="st-card" id="st-regional">
+          <header class="st-card-head"><div><h3>REGIONAL &amp; JOURNAL</h3><p>Your clock and the currency new records start with.</p></div></header>
+          <fieldset class="st-fields" <%= stDisabled %>>
+            <div class="st-row">
+              <div class="st-label"><label for="stTimezone">Account timezone</label><small>Controls daily limits and calendar days. Forex hours stay in Sofia time.</small></div>
+              <div class="st-ctrl"><select id="stTimezone" name="timezone" required>
+                <% [...new Set([editable.timezone,...(settingsReady?settingsTimezones:Intl.supportedValuesOf('timeZone'))])].sort().forEach(zone=>{ %><option value="<%= zone %>" <%= editable.timezone===zone?'selected':'' %>><%= zone %></option><% }) %>
+              </select></div>
+            </div>
+            <div class="st-row">
+              <div class="st-label"><label for="stDefaultCurrency">Default journal currency</label><small>For new records only. No conversion happens.</small></div>
+              <div class="st-ctrl"><select id="stDefaultCurrency" name="defaultCurrency" required>
+                <% (settingsReady?settingsCurrencies:Intl.supportedValuesOf('currency')).forEach(currency=>{ %><option value="<%= currency %>" <%= preferences.defaultCurrency===currency?'selected':'' %>><%= currency %></option><% }) %>
+              </select></div>
+            </div>
+          </fieldset>
+        </section>
+        <section class="st-card" id="st-dashboard">
+          <header class="st-card-head"><div><h3>DASHBOARD</h3><p>What you see on the Trade tab. Hiding a widget never disables trading safeguards.</p></div></header>
+          <fieldset class="st-fields" <%= stDisabled %>>
+            <div class="st-row">
+              <div class="st-label"><label for="stDefaultTab">Default tab</label><small>Used when the link does not name a tab.</small></div>
+              <div class="st-ctrl"><select id="stDefaultTab" name="defaultTab">
+                <% [['trading','Trade'],['journal','Journal'],['setups','A+ Setups'],['calendar','Calendar'],['rules','Rules'],['settings','Settings']].forEach(([value,label])=>{ %><option value="<%= value %>" <%= preferences.defaultTab===value?'selected':'' %>><%= label %></option><% }) %>
+              </select></div>
+            </div>
+            <% [['showWorldClocks','World clocks','Your time, New York and Bulgaria'],['showForexHours','Forex hours & timers','Sydney, Tokyo, London and New York sessions'],['showNyReminder','New York session reminder','Pre-market, open and close countdown'],['showEconomicCalendar','Economic calendar','US high-impact events from TradingView']].forEach(([name,label,help])=>{ %>
+              <div class="st-row">
+                <div class="st-label"><span><%= label %></span><small><%= help %></small></div>
+                <div class="st-ctrl"><label class="st-switch"><input type="checkbox" name="<%= name %>" <%= preferences[name]?'checked':'' %>><span aria-hidden="true"></span><em class="visually-hidden">Show <%= label %></em></label></div>
+              </div>
+            <% }) %>
+          </fieldset>
+        </section>
+        <section class="st-card" id="st-calendar">
+          <header class="st-card-head"><div><h3>CALENDAR</h3><p>Defaults kept across visits. Choices made inside the calendar are temporary.</p></div></header>
+          <fieldset class="st-fields" <%= stDisabled %>>
+            <div class="st-row">
+              <div class="st-label"><label for="stCalendarCurrency">Default calendar currency</label></div>
+              <div class="st-ctrl"><select id="stCalendarCurrency" name="calendarCurrency">
+                <% (settingsReady?settingsCurrencies:Intl.supportedValuesOf('currency')).forEach(currency=>{ %><option value="<%= currency %>" <%= preferences.calendarCurrency===currency?'selected':'' %>><%= currency %></option><% }) %>
+              </select></div>
+            </div>
+            <div class="st-row">
+              <div class="st-label"><label for="stAnalysisRange">Default analysis period</label></div>
+              <div class="st-ctrl"><select id="stAnalysisRange" name="analysisRange">
+                <% [['month','Selected month'],['7d','Last 7 days'],['30d','Last 30 days'],['all','All time']].forEach(([value,label])=>{ %><option value="<%= value %>" <%= preferences.analysisRange===value?'selected':'' %>><%= label %></option><% }) %>
+              </select></div>
+            </div>
+          </fieldset>
+        </section>
+        <div class="st-savebar" data-st-savebar>
+          <span class="st-savebar-text" data-st-savebar-text role="status">Save your profile, discipline and dashboard settings</span>
+          <button type="button" class="outline" data-st-discard hidden>DISCARD</button>
+          <button type="submit" class="primary" <%= stDisabled %>>SAVE MY SETTINGS</button>
+        </div>
+      </form>
+      <%- include('accounts-manager') %>
+      <%- include('atm-presets') %>
+      <section class="st-card" id="st-security">
+        <header class="st-card-head"><div><h3>SECURITY</h3><p>Changing your password renews this browser's session. Other signed-in sessions stay active.</p></div></header>
+        <form method="post" action="/settings/password" class="st-fields st-password">
+          <input type="hidden" name="_csrf" value="<%= csrf %>">
+          <input type="text" name="username" value="<%= user.email %>" autocomplete="username" hidden>
+          <div class="st-row">
+            <div class="st-label"><label for="stCurrentPassword">Current password</label></div>
+            <div class="st-ctrl"><input id="stCurrentPassword" type="password" name="currentPassword" autocomplete="current-password" <%= stDisabled %> required></div>
+          </div>
+          <div class="st-row">
+            <div class="st-label"><label for="stNewPassword">New password</label><small>10–128 characters (at most 72 UTF-8 bytes).</small></div>
+            <div class="st-ctrl"><input id="stNewPassword" type="password" name="newPassword" minlength="10" maxlength="128" autocomplete="new-password" <%= stDisabled %> required></div>
+          </div>
+          <div class="st-row">
+            <div class="st-label"><label for="stConfirmPassword">Confirm new password</label></div>
+            <div class="st-ctrl"><input id="stConfirmPassword" type="password" name="confirmPassword" minlength="10" maxlength="128" autocomplete="new-password" <%= stDisabled %> required></div>
+          </div>
+          <div class="st-actions"><span class="st-grow"></span><button type="submit" class="outline" <%= stDisabled %>>CHANGE PASSWORD</button></div>
+        </form>
+      </section>
+      <section class="st-card" id="st-data">
+        <header class="st-card-head"><div><h3>RULES &amp; DATA</h3><p>Manage your checklist and download your journal. Notion sync is not connected yet.</p></div></header>
+        <div class="st-fields">
+          <div class="st-row">
+            <div class="st-label"><span>Trading rules</span><small><%= rules.filter(rule=>rule.active).length %> active of <%= rules.length %>. Active rules appear in your pre-trade checklist.</small></div>
+            <div class="st-ctrl st-ctrl-inline"><a class="outline st-btn" href="#rules" data-tab-target="rules">MANAGE RULES</a></div>
+          </div>
+          <div class="st-row">
+            <div class="st-label"><span>Export journal</span><small>All trades as a CSV file.</small></div>
+            <div class="st-ctrl st-ctrl-inline"><a class="outline st-btn" href="/export">EXPORT CSV</a></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</section>

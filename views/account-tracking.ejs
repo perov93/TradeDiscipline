@@ -1,0 +1,46 @@
+<% const snapshot=phaseProgress, estimate=snapshot.estimate, config=snapshot.config;
+   const usd=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+   const units=(value,unit)=>value+' '+unit+(value===1?'':'s'); %>
+<section class="st-account-snapshot" aria-label="<%= account.name %> <%= snapshot.phase %> journal estimate">
+  <header class="st-tracker-head">
+    <h4><%= snapshot.phase==='funded'?'FUNDED':'EVALUATION' %> · <%= config.mode==='eod'?'EOD':'INTRADAY' %></h4>
+    <span class="st-chip <%= estimate.error?'is-off':estimate.firstBreach?'is-alert':'is-ok' %>">Estimated</span>
+  </header>
+  <% if(estimate.error){ %>
+    <p class="notice danger" role="alert"><%= estimate.error %></p>
+  <% }else{ %>
+    <div class="st-snapshot-metrics">
+      <div><span>BALANCE</span><strong><%= usd.format(estimate.balance) %></strong></div>
+      <div><span>NET P&amp;L</span><strong class="<%= estimate.net<0?'red':estimate.net>0?'green':'' %>"><%= usd.format(estimate.net) %></strong></div>
+      <div><span>DRAWDOWN BUFFER</span><strong class="<%= estimate.buffer<=0?'red':'' %>"><%= usd.format(estimate.buffer) %></strong></div>
+      <div><span><%= estimate.target===null?'THRESHOLD':'TARGET LEFT' %></span><strong><%= usd.format(estimate.target===null?estimate.threshold:estimate.targetRemaining) %></strong></div>
+    </div>
+    <% if(estimate.progress!==null){ %>
+      <div class="st-snapshot-progress"><span>Target <b><%= estimate.progress.toFixed(1) %>%</b></span><progress aria-label="Estimated evaluation target progress" max="100" value="<%= estimate.progress %>"></progress></div>
+    <% } %>
+    <p class="st-snapshot-activity"><%= units(estimate.count,'trade') %> · <%= units(estimate.tradingDays,'session') %> · <%= snapshot.through?'Ended '+snapshot.through:units(estimate.calendarDays,'day') %></p>
+    <% if(estimate.status==='no-trades'||estimate.status==='not-started'){ %>
+      <p class="st-note"><%= estimate.status==='no-trades'?'No linked trades since '+snapshot.startDate+'.':'Tracking starts '+snapshot.startDate+'.' %></p>
+    <% } %>
+    <% if(estimate.firstTarget||estimate.firstBreach){ %>
+      <ul class="st-snapshot-milestones">
+        <% if(estimate.firstTarget){ const milestone=estimate.firstTarget; %>
+          <li><strong>Target reached</strong><span><%= milestone.date %> · <%= units(milestone.calendarDays,'day') %> · <%= units(milestone.trades,'trade') %> · <%= units(milestone.tradingDays,'session') %></span></li>
+        <% } %>
+        <% if(estimate.firstBreach){ const milestone=estimate.firstBreach; %>
+          <li class="st-snapshot-alert" role="status"><strong>Estimated drawdown breach · verify with provider</strong><span><%= milestone.date %> · <%= units(milestone.calendarDays,'day') %> · <%= units(milestone.trades,'trade') %> · <%= units(milestone.tradingDays,'session') %></span></li>
+        <% } %>
+      </ul>
+    <% } %>
+  <% } %>
+  <details class="st-stats-info">
+    <summary>How it's calculated</summary>
+    <p class="st-note"><%= {wealthcharts:'WealthCharts',tradovate:'Tradovate',rithmic:'Rithmic'}[config.platform] %> · start session <%= snapshot.startDate %><%= snapshot.through?' · through '+snapshot.through+' (UTC date cutoff)':' through dashboard load' %>. Independent of trade-period and outcome filters.</p>
+    <% if(!estimate.error){ %>
+      <p class="st-note">Starting balance <%= usd.format(config.startingBalance) %> · drawdown <%= usd.format(config.drawdown) %> · threshold <%= usd.format(estimate.threshold) %> · trailing cap <%= estimate.cap===null?'none':usd.format(estimate.cap) %><%= estimate.target===null?'':' · target balance '+usd.format(estimate.target) %>.</p>
+    <% } %>
+    <p class="st-note">Per-account journal estimates, not broker balances or official outcomes. Combined P&amp;L is divided by accounts traded and rounded to cents per entry. Only linked USD trades count; free-text names do not link entries. Fees count only when already included in P&amp;L.</p>
+    <p class="st-note">Dates use the selected journal date/time when provided, otherwise the save timestamp, grouped into Eastern sessions. Calendar days are inclusive from the configured start; milestone trade/session counts stop at that milestone. Editing linked trades recalculates estimates. A recorded breach takes precedence even if results later recover.</p>
+    <p class="st-note">Unrecorded unrealized highs/lows, daily loss limits, deposits, withdrawals and payouts are excluded. Actual buffer may be smaller. Confirm passing, funding, failure and payouts with your provider.</p>
+  </details>
+</section>

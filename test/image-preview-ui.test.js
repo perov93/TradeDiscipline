@@ -104,28 +104,38 @@ test('image preview zooms, resets, handles errors and opens another image at fit
   assert.equal(tradingViewLink.href,undefined);
 });
 
-test('journal previews uploads and enforces image count and video size limits',()=>{
+function setupUploadForm(overrides={}){
   const element=()=>({
     handlers:{},children:[],dataset:{},hidden:false,value:'',files:[],
     addEventListener(event,callback){this.handlers[event]=callback},
-    emit(event,data){this.handlers[event](data)},
-    append(child){this.children.push(child)},
+    emit(event,data){return this.handlers[event](data)},
+    append(...children){this.children.push(...children)},
     replaceChildren(){this.children=[]},
-    setAttribute(){}
+    setAttribute(){},
+    removeAttribute(name){delete this[name]}
   });
   const input=element(),preview=element(),error=element(),submit=element(),form=element();
   const videoInput=element(),videoPreview=element();
+  const uploadStatus=element(),progress=element(),message=element(),percent=element();
+  uploadStatus.hidden=true;
+  uploadStatus.querySelector=selector=>({
+    progress,'[role="status"]':message,'[data-upload-percent]':percent
+  })[selector];
+  form.action='/trades';
   form.querySelector=selector=>({
     '[data-image-input]':input,
     '[data-upload-preview]':preview,
     '[data-video-input]':videoInput,
     '[data-video-upload-preview]':videoPreview,
+    '[data-video-upload-status]':uploadStatus,
     '.upload-error':error,
-    '[type="submit"]':submit
+    '[type="submit"]':submit,
+    '[name="_csrf"]':{value:'csrf-token'}
   })[selector];
   form.querySelectorAll=()=>[];
   const source=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
   const block=source.slice(source.indexOf("document.querySelectorAll('[data-image-upload]')"),source.indexOf('const tradeFields={'));
+  const videoSource=fs.readFileSync(path.join(__dirname,'..','public','video-preview.js'),'utf8');
   let nextUrl=0;
   const context={
     document:{
@@ -136,9 +146,15 @@ test('journal previews uploads and enforces image count and video size limits',(
       createObjectURL:()=>`blob:image-${++nextUrl}`,
       revokeObjectURL(){}
     },
-    bindImagePreview(){}
+    bindImagePreview(){},
+    ...overrides
   };
-  vm.runInNewContext(block,context);
+  vm.runInNewContext(videoSource.slice(0,videoSource.indexOf('(()=>{'))+block,context);
+  return {form,input,preview,error,submit,videoInput,videoPreview,uploadStatus,progress,message,percent,element};
+}
+
+test('journal previews selected video size and duration and enforces media limits',()=>{
+  const {input,preview,error,videoInput,videoPreview}=setupUploadForm();
   input.files=[{name:'first.png',size:100},{name:'second.png',size:200}];
   input.emit('change');
   assert.equal(preview.hidden,false);
@@ -150,16 +166,143 @@ test('journal previews uploads and enforces image count and video size limits',(
   assert.equal(error.hidden,false);
   assert.match(error.textContent,/up to 10 images/);
   const clip={name:'recording.mp4',type:'video/mp4',size:1_000_000_000};
-  videoInput.files=[clip];
+  videoInput.files=[clip,{name:'short.webm',type:'video/webm',size:24_500_000}];
   videoInput.emit('change');
   assert.equal(videoPreview.hidden,false);
-  assert.equal(videoPreview.children.length,1);
+  assert.deepEqual(videoPreview.children.map(item=>item.children[1].textContent),[
+    'recording.mp4 · 1 GB',`short.webm · ${(24.5).toLocaleString()} MB`
+  ]);
+  const [video,,duration]=videoPreview.children[0].children;
+  video.duration=83.7;
+  video.emit('loadedmetadata');
+  assert.equal(duration.textContent,'1:23');
   assert.equal(error.hidden,true);
   videoInput.files=[{...clip,size:1_000_000_001}];
   videoInput.emit('change');
   assert.equal(videoPreview.hidden,true);
   assert.equal(error.hidden,false);
   assert.equal(error.textContent,'Videos must be 1 GB or smaller.');
+});
+
+test('visible saved video thumbnails show size and duration and share metadata with the edit form',async()=>{
+  const element=()=>({
+    nodeType:1,isConnected:true,dataset:{},children:[],
+    append(...children){this.children.push(...children)},
+    querySelector(selector){return this.children.find(child=>`.${child.className}`===selector)},
+    querySelectorAll(){return []},
+    setAttribute(name,value){this[name]=value},
+    removeAttribute(name){delete this[name]},
+    addEventListener(){},
+    load(){this.loaded=true}
+  });
+  const thumbnail=()=>Object.assign(element(),{
+    dataset:{videoSrc:'/trades/1/videos/clip'},matches:()=>true
+  });
+  const gallery=thumbnail(),editor=thumbnail(),videos=[],requests=[],observed=new Set();
+  let visibility,mutations;
+  const source=fs.readFileSync(path.join(__dirname,'..','public','video-preview.js'),'utf8');
+  vm.runInNewContext(source,{
+    document:{
+      body:element(),
+      createElement(tag){
+        const node=element();
+        if(tag==='video')videos.push(node);
+        return node;
+      },
+      querySelectorAll:()=>[gallery],
+      addEventListener(){}
+    },
+    IntersectionObserver:class{
+      constructor(callback){visibility=callback}
+      observe(node){observed.add(node)}
+      unobserve(node){observed.delete(node)}
+    },
+    MutationObserver:class{
+      constructor(callback){mutations=callback}
+      observe(){}
+    },
+    fetch:async(url,{method})=>{
+      requests.push([url,method]);
+      return {ok:true,headers:new Map([['Content-Type','video/mp4'],['Content-Length','24000000']])};
+    },
+    setTimeout,clearTimeout
+  });
+  assert.ok(observed.has(gallery));
+  visibility([{isIntersecting:false,target:gallery}]);
+  assert.equal(requests.length,0);
+  visibility([{isIntersecting:true,target:gallery}]);
+  mutations([{addedNodes:[editor],removedNodes:[]}]);
+  assert.ok(observed.has(editor));
+  visibility([{isIntersecting:true,target:editor}]);
+  assert.deepEqual(requests,[['/trades/1/videos/clip','HEAD']]);
+  assert.equal(videos.length,2);
+  const probe=videos[1];
+  assert.equal(probe.preload,'metadata');
+  assert.equal(probe.src,'/trades/1/videos/clip');
+  probe.duration=83.7;
+  probe.onloadedmetadata();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(gallery.children[0].textContent,'24 MB · 1:23');
+  assert.equal(editor.children[0].textContent,'24 MB · 1:23');
+  assert.equal(probe.src,undefined);
+  assert.equal(probe.loaded,true);
+});
+
+test('video submission tracks upload bytes, waits for the save, and allows retries on failure',async()=>{
+  const requests=[],navigations=[];
+  let eventTarget;
+  const {form,submit,error,videoInput,uploadStatus,progress,message,percent,element}=setupUploadForm({
+    FormData:class{constructor(form){this.form=form}},
+    XMLHttpRequest:class{
+      constructor(){
+        this.upload=eventTarget();
+        Object.assign(this,eventTarget());
+        requests.push(this);
+      }
+      open(method,url){this.opened=[method,url]}
+      setRequestHeader(name,value){this.header=[name,value]}
+      send(body){this.body=body}
+    },
+    window:{location:{assign:url=>navigations.push(url)}}
+  });
+  eventTarget=element;
+  videoInput.files=[{name:'clip.mp4',type:'video/mp4',size:10_000_000}];
+  const submitForm=()=>form.emit('submit',{preventDefault(){}});
+  const saving=submitForm();
+  const [request]=requests;
+  assert.deepEqual(request.opened,['POST','/trades']);
+  assert.deepEqual(request.header,['X-CSRF-Token','csrf-token']);
+  assert.equal(request.body.form,form);
+  assert.equal(uploadStatus.hidden,false);
+  assert.equal(submit.disabled,true);
+  await submitForm();
+  assert.equal(requests.length,1);
+
+  request.upload.emit('progress',{lengthComputable:false,loaded:300,total:0});
+  assert.equal(progress.value,undefined);
+  request.upload.emit('progress',{lengthComputable:true,loaded:375,total:1000});
+  assert.equal(progress.value,37);
+  assert.equal(percent.textContent,'37%');
+  request.upload.emit('load');
+  assert.equal(progress.value,100);
+  assert.match(message.textContent,/Saving record/);
+  assert.deepEqual(navigations,[]);
+
+  request.emit('error');
+  await saving;
+  assert.equal(uploadStatus.hidden,true);
+  assert.equal(submit.disabled,false);
+  assert.equal(error.hidden,false);
+  assert.match(error.textContent,/Unable to upload the video/);
+  assert.equal(videoInput.files.length,1);
+
+  const retry=submitForm();
+  assert.equal(progress.value,undefined);
+  assert.equal(error.hidden,true);
+  Object.assign(requests[1],{status:200,responseURL:'http://localhost/'});
+  requests[1].emit('load');
+  await retry;
+  assert.deepEqual(navigations,['http://localhost/']);
 });
 
 test('TradingView links render a safe CDN image preview and reject other hosts',()=>{

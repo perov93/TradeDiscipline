@@ -8,8 +8,8 @@ const code=source.slice(source.indexOf('function calculatePerformanceStats('),so
 const context=vm.createContext({});
 vm.runInContext(code,context);
 const calculate=context.calculatePerformanceStats;
-const trade=(id,date,pnl,outcome='WIN',currency='USD')=>({
-  id,date,createdAt:`${date}T12:00:00Z`,pnl,outcome,currency,instrument:'TEST'
+const trade=(id,date,pnl,outcome='WIN',currency='USD',extra={})=>({
+  id,date,createdAt:`${date}T12:00:00Z`,pnl,outcome,currency,instrument:'TEST',...extra
 });
 test('performance stats calculate exact averages, monthly results, profit factor and drawdown',()=>{
   const items=[
@@ -41,14 +41,87 @@ test('performance stats calculate exact averages, monthly results, profit factor
 });
 test('empty data and break-even records do not produce invented ratios',()=>{
   const empty=calculate([]);
-  for(const key of ['averageMonth','averageTrade','averageWin','averageLoss','winRate','maxDrawdown','profitFactor','bestTrade','worstTrade','bestMonth','worstMonth']){
+  for(const key of ['averageMonth','averageTrade','averageWin','averageLoss','winRate','maxDrawdown','profitFactor','bestTrade','worstTrade','bestMonth','worstMonth','averageR','totalR']){
     assert.equal(empty[key],null,key);
   }
+  assert.equal(empty.rCount,0);
   const flat=calculate([trade('1','2026-01-02',0,'BREAKEVEN')]);
   assert.equal(flat.profitFactor,null);
   assert.equal(flat.winRate,null);
   assert.equal(flat.maxDrawdown,0);
   assert.equal(flat.averageTrade,0);
+  assert.equal(flat.averageR,null);
+});
+test('average R uses each trade\'s saved ATM snapshot and account count, ignoring trades without one',()=>{
+  const atm={name:'Normal ATR',riskPerAccount:200};
+  const items=[
+    trade('1','2026-01-02',1000,'WIN','USD',{atm,accountCount:5}),
+    trade('2','2026-01-03',-500,'LOSS','USD',{atm,accountCount:5}),
+    trade('3','2026-01-04',50)
+  ];
+  const stats=calculate(items);
+  assert.equal(stats.rCount,2);
+  assert.equal(stats.totalR,0.5);
+  assert.equal(stats.averageR,0.25);
+  assert.equal(stats.rAboveZero,1);
+  assert.equal(stats.rWinRate,50);
+  assert.equal(stats.bestR,1);
+  assert.equal(stats.worstR,-0.5);
+});
+test('R buckets group each realized R value into the correct 1R-wide range and sum per bucket',()=>{
+  const atm={name:'Normal ATR',riskPerAccount:200};
+  const toTrade=(id,r)=>trade(id,'2026-01-0'+(Number(id)+1),r*200,r>0?'WIN':r<0?'LOSS':'BREAKEVEN','USD',{atm,accountCount:1});
+  const items=[toTrade('1',-1),toTrade('2',0),toTrade('3',0.5),toTrade('4',1),toTrade('5',1.9),toTrade('6',2),toTrade('7',2.9),toTrade('8',3),toTrade('9',5)];
+  const stats=calculate(items);
+  assert.equal(stats.rCount,9);
+  const byKey=key=>stats.rBuckets.find(bucket=>bucket.key===key);
+  assert.equal(byKey('loss').count,2);
+  assert.equal(byKey('loss').totalR,-1);
+  assert.equal(byKey('0-1').count,1);
+  assert.equal(byKey('0-1').totalR,0.5);
+  assert.equal(byKey('1-2').count,2);
+  assert.equal(Math.round(byKey('1-2').totalR*10)/10,2.9);
+  assert.equal(byKey('2-3').count,2);
+  assert.equal(Math.round(byKey('2-3').totalR*10)/10,4.9);
+  assert.equal(byKey('3+').count,2);
+  assert.equal(byKey('3+').totalR,8);
+  assert.equal(stats.rBuckets.reduce((sum,bucket)=>sum+bucket.count,0),9);
+});
+test('buildRDistributionCard renders a title/subtitle, five stat cells and five bucket bars, plus an empty state',()=>{
+  function element(){
+    return{children:[],textContent:'',className:'',attributes:{},style:{},
+      append(...children){this.children.push(...children)},
+      setAttribute(name,value){this.attributes[name]=value}};
+  }
+  const cardContext=vm.createContext({document:{createElement:()=>element(),createTextNode:text=>({textContent:text})}});
+  vm.runInContext(source.slice(source.indexOf('function calculatePerformanceStats('),source.indexOf('function renderPerformanceStats(')),cardContext);
+  const atm={name:'Normal ATR',riskPerAccount:200};
+  const items=[
+    trade('1','2026-01-02',200,'WIN','USD',{atm,accountCount:1}),
+    trade('2','2026-01-03',-200,'LOSS','USD',{atm,accountCount:1}),
+    ...Array.from({length:5},(_,index)=>trade(String(index+3),`2026-01-${String(index+4).padStart(2,'0')}`,50))
+  ];
+  const stats=cardContext.calculatePerformanceStats(items);
+  const card=cardContext.buildRDistributionCard(stats,{title:'R:R DISTRIBUTION',subtitle:'Sample data'});
+  assert.equal(card.children[0].children[0].textContent,'R:R DISTRIBUTION');
+  assert.equal(card.children[0].children[1].textContent,'Sample data');
+  assert.equal(card.children[0].children[2].textContent,'2 of 7 trades have saved ATM risk. 5 excluded: initial risk was not recorded.');
+  const statsRow=card.children[1];
+  assert.equal(statsRow.children.length,5);
+  assert.equal(statsRow.children[0].children[0].textContent,'TRADES WITH R');
+  assert.equal(statsRow.children[0].children[1].textContent,'2 / 7');
+  assert.equal(statsRow.children[3].children[0].textContent,'ABOVE 0R');
+  assert.equal(statsRow.children[3].children[1].textContent,'50%');
+  assert.equal(statsRow.children[3].children[2].textContent,'1 of 2 trades with saved R');
+  const bars=card.children[2];
+  assert.equal(bars.children.length,5);
+  assert.equal(bars.children[0].className,'r-bar-col r-bucket-loss');
+  assert.equal(bars.children.at(-1).className,'r-bar-col r-bucket-3plus');
+  const empty=cardContext.buildRDistributionCard({rCount:0},{emptyMessage:'Nothing here'});
+  assert.equal(empty.children.length,1);
+  assert.equal(empty.children[0].textContent,'Nothing here');
+  const noRisk=cardContext.buildRDistributionCard(cardContext.calculatePerformanceStats(items.filter(item=>!item.atm)),{title:'R:R DISTRIBUTION'});
+  assert.equal(noRisk.children[0].children[1].textContent,'0 of 5 trades have saved ATM risk. 5 excluded: initial risk was not recorded.');
 });
 test('only wins, only losses, and inconsistent outcomes use the documented formulas',()=>{
   const wins=calculate([trade('1','2026-01-02',10),trade('2','2026-01-03',20)]);
@@ -90,7 +163,7 @@ test('rendered cards filter currencies and expose every requested statistic with
     trade('1','2026-01-02',10),trade('2','2026-01-02',900,'WIN','EUR')
   ],'USD');
   const cards=nodes.performanceStats.children.flatMap(group=>group.children[1].children);
-  assert.equal(cards.length,18);
+  assert.equal(cards.length,19);
   const value=label=>cards.find(card=>card.children[0].textContent===label).children[1].textContent;
   assert.equal(value('NET PROFIT'),'USD 10.00');
   assert.equal(value('TRADES'),'1');
@@ -102,6 +175,41 @@ test('rendered cards filter currencies and expose every requested statistic with
   }
   assert.match(nodes.performanceStatsCaption.textContent,/USD/);
 });
+test('account tracker cards follow managed IDs and currency while period totals retain combined P&L',()=>{
+  const card=(id,currency)=>{
+    const period={textContent:''};
+    return {hidden:false,dataset:{accountStats:id,currency},period,querySelector:()=>period};
+  };
+  const cards=[card('a','USD'),card('b','USD'),card('c','EUR'),card('empty','USD')];
+  const empty={hidden:true};
+  const renderer=vm.createContext({
+    document:{getElementById:id=>id==='accountPerformance'?{querySelectorAll:()=>cards}:empty},
+    selectedAnalysisAccounts:new Set(['managed:a','managed:empty']),selectedAnalysisCurrency:'USD',
+    formatPnl:(value,currency)=>`${currency} ${Number(value).toFixed(2)}`
+  });
+  vm.runInContext(source.slice(source.indexOf('function calculatePerformanceStats('),source.indexOf('function showStrategyTrades(')),renderer);
+  const records=[
+    trade('1','2026-01-02',100,'WIN','USD',{accounts:[{accountId:'a'},{accountId:'b'}],accountCount:2}),
+    trade('2','2026-01-03',-30,'LOSS','USD',{accounts:[{accountId:'a'}],accountCount:1}),
+    trade('3','2026-01-02',900,'WIN','EUR',{accounts:[{accountId:'c'}],accountCount:1})
+  ];
+  const before=JSON.stringify(records);
+  renderer.renderAccountPerformance(records);
+  assert.deepEqual(cards.map(card=>card.hidden),[false,true,true,false]);
+  assert.match(cards[0].period.textContent,/2 linked trades.*50.0% win rate.*USD 70.00 combined P&L/);
+  assert.match(cards[3].period.textContent,/0 linked trades.*Win rate unavailable/);
+  assert.equal(empty.hidden,true);
+  assert.equal(JSON.stringify(records),before);
+  renderer.selectedAnalysisAccounts=new Set(['account:Legacy']);
+  renderer.renderAccountPerformance(records);
+  assert.ok(cards.every(card=>card.hidden));
+  assert.equal(empty.hidden,false);
+  renderer.selectedAnalysisAccounts=new Set(['managed:c']);
+  renderer.selectedAnalysisCurrency='EUR';
+  renderer.renderAccountPerformance(records);
+  assert.deepEqual(cards.map(card=>card.hidden),[true,true,false,true]);
+  assert.match(cards[2].period.textContent,/EUR 900.00 combined P&L/);
+});
 test('account selection scopes analysis metrics, charts and strategy records without splitting P&L',()=>{
   function element(){
     return {
@@ -111,13 +219,14 @@ test('account selection scopes analysis metrics, charts and strategy records wit
     };
   }
   const nodes=Object.fromEntries([
-    'performanceStats','performanceStatsCaption','currentWinStreak','currentLossStreak',
-    'bestWinStreak','worstLossStreak'
+    'performanceStats','performanceStatsCaption','analysisSessionBreakdown','analysisRBreakdown','currentWinStreak','currentLossStreak',
+    'bestWinStreak','worstLossStreak','accountPerformance','accountPerformanceEmpty'
   ].map(id=>[id,element()]));
+  nodes.accountPerformance.querySelectorAll=()=>[];
   const items=[
-    {...trade('1','2026-01-02',150),account:' Apex ',accountCount:5,followedPlan:true},
-    {...trade('2','2026-01-03',-30,'LOSS'),account:'Apex',accountCount:15,followedPlan:false},
-    {...trade('3','2026-01-04',900),account:'Personal'},
+    {...trade('1','2026-01-02',150),account:' Apex ',accountCount:5,followedPlan:true,session:'London'},
+    {...trade('2','2026-01-03',-30,'LOSS'),account:'Apex',accountCount:15,followedPlan:false,session:'New York'},
+    {...trade('3','2026-01-04',900),account:'Personal',session:'London'},
     {...trade('4','2026-01-05',20),account:'Unassigned'},
     {...trade('5','2026-01-06',-5,'LOSS'),account:'   '},
     trade('6','2026-01-07',10),
@@ -126,7 +235,9 @@ test('account selection scopes analysis metrics, charts and strategy records wit
   ];
   const renderer=vm.createContext({
     document:{getElementById:id=>nodes[id],createElement:()=>element()},
-    trades:items,noSetupEntries:[{date:'2026-01-01'}],
+    analysisSessionBreakdown:nodes.analysisSessionBreakdown,
+    analysisRBreakdown:nodes.analysisRBreakdown,
+    trades:items,managedAccounts:[],noSetupEntries:[{date:'2026-01-01'}],
     allAnalysisAccountKeys:new Set(['account:Apex','account:Personal','account:Unassigned','unassigned']),
     analysisAccountLabels:new Map([['account:Apex','Apex'],['account:Personal','Personal'],['account:Unassigned','Unassigned'],['unassigned','Unassigned']]),
     selectedAnalysisAccounts:new Set(['account:Apex']),analysisCurrency:element(),
@@ -153,6 +264,10 @@ test('account selection scopes analysis metrics, charts and strategy records wit
   assert.equal(renderer.analysisTradeCount.textContent,'3');
   assert.equal(renderer.analysisWinRate.textContent,'67%');
   assert.equal(renderer.analysisPlanRate.textContent,'50%');
+  assert.deepEqual(nodes.analysisSessionBreakdown.children.map(row=>row.children[0].children[1].textContent),
+    ['1 trade · 33.3%','1 trade · 33.3%','1 trade · 33.3%']);
+  assert.deepEqual(nodes.analysisSessionBreakdown.children.map(row=>row.children[0].children[0].textContent),
+    ['London','New York','Not recorded']);
   assert.equal(nodes.currentLossStreak.textContent,'0');
   assert.equal(nodes.worstLossStreak.textContent,'1');
   assert.deepEqual(ids(renderer.chart.records),['1','2','8']);
@@ -176,6 +291,8 @@ test('account selection scopes analysis metrics, charts and strategy records wit
   renderer.renderAnalysis();
   assert.deepEqual(ids(renderer.chart.records),['5','6']);
   assert.equal(value('NET PROFIT'),'USD 5.00');
+  assert.equal(nodes.analysisSessionBreakdown.children[0].children[0].children[1].textContent,'2 trades · 100.0%');
+  assert.equal(nodes.analysisSessionBreakdown.children[0].children[0].children[0].textContent,'Not recorded');
   renderer.selectedAnalysisAccounts=new Set(['account:Unassigned']);
   renderer.renderAnalysis();
   assert.deepEqual(ids(renderer.chart.records),['4']);

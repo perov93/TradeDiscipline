@@ -37,8 +37,10 @@
       <span class="record-chip"><%= record.instrument || 'Instrument not specified' %></span>
       <% if(record.side){ %><span class="record-chip <%= record.side==='SELL'?'record-chip-bad':'record-chip-good' %>"><%= record.side %></span><% } %>
       <span class="record-chip"><%= record.session || 'Session not recorded' %></span>
-      <% if(record.account){ %><span class="record-chip"><%= record.account %></span><% } %>
+      <% const accountLabel=typeof tradeAccountLabel==='function'?tradeAccountLabel(record,user):(record.accounts&&record.accounts.length?record.accounts.map(account=>account.name).join(', '):record.account||''); %>
+      <% if(accountLabel){ %><span class="record-chip"><%= accountLabel %></span><% } %>
       <% if(isJournal || record.accountCount != null){ %><span class="record-chip"><%= record.accountCount || 1 %> account(s)</span><% } %>
+      <% if(isJournal && record.atm && record.atm.riskPerAccount>0 && (record.currency || 'USD')==='USD'){ %><span class="record-chip"><%= record.atm.name %> · <%= (record.pnl/((record.accountCount || 1)*record.atm.riskPerAccount)).toFixed(2) %>R realized</span><% } %>
       <span class="record-chip"><%= record.currency || 'USD' %></span>
     </div>
     <% if(isJournal || record.emotion != null || typeof record.followedPlan==='boolean'){ %>
@@ -68,7 +70,7 @@
     <% if(standalone){ %>
       <div class="journal-actions">
         <% if(isJournal){ %>
-          <a class="textbutton" href="/?calendarDate=<%= encodeURIComponent(date) %>#calendar">OPEN TRADE IN CALENDAR</a>
+          <a class="textbutton" href="/?calendarDate=<%= encodeURIComponent(dayKey(record.occurredAt??record.createdAt,user.timezone)) %>#calendar">OPEN TRADE IN CALENDAR</a>
         <% }else{ %>
           <a class="textbutton" href="/?setupId=<%= encodeURIComponent(String(record._id)) %>#setups">EDIT EXAMPLE</a>
           <button type="button" class="textbutton danger-text" aria-haspopup="dialog" aria-controls="setupDeleteDialog"
@@ -78,7 +80,7 @@
     <% }else if(isJournal){ %>
       <div class="journal-actions">
         <button type="button" class="textbutton trade-edit-trigger" data-trade-id="<%= record._id %>" data-return-to="setups">EDIT TRADE</button>
-        <a class="textbutton" href="/?calendarDate=<%= encodeURIComponent(date) %>#calendar">OPEN IN CALENDAR</a>
+        <a class="textbutton" href="/?calendarDate=<%= encodeURIComponent(isJournal?dayKey(record.occurredAt??record.createdAt,user.timezone):date) %>#calendar">OPEN IN CALENDAR</a>
       </div>
     <% }else{ %>
       <div class="journal-actions">
